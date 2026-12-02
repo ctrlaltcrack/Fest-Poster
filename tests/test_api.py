@@ -295,6 +295,93 @@ def test_home_ui_head_and_empty_name_placeholder():
         assert head_res.status_code == 200
 
 
+def _make_opaque_white_logo_bytes(w: int = 500, h: int = 200, color=(180, 28, 36)) -> bytes:
+    """Simulates a real-world wide Partner/Brand JPG logo with a solid white box background."""
+    img = Image.new("RGB", (w, h), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((35, 35, 165, 165), fill=color)
+    draw.rounded_rectangle((190, 55, w - 35, h - 55), radius=16, fill=(24, 54, 110))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def test_background_removal_for_all_three_upload_sections_and_partner_logo_bounds():
+    portrait_bytes = _make_sample_portrait_bytes()
+    logo1_bytes = _make_opaque_white_logo_bytes(420, 200, (190, 32, 32))
+    partner_logo_bytes = _make_opaque_white_logo_bytes(540, 180, (18, 112, 68))
+
+    with TestClient(app) as client:
+        # 1. Unified /api/remove-bg works for both logo & portrait
+        r_logo = client.post(
+            "/api/remove-bg",
+            files={"image": ("partner.jpg", partner_logo_bytes, "image/jpeg")},
+            data={"mode": "logo"},
+        )
+        assert r_logo.status_code == 200
+        logo_png_res = client.get(r_logo.json()["cutout_url"])
+        assert logo_png_res.status_code == 200
+        with Image.open(io.BytesIO(logo_png_res.content)) as cleaned:
+            assert cleaned.mode == "RGBA"
+            # Corner pixel of the previously white-box JPG must now be transparent!
+            assert cleaned.getpixel((0, 0))[3] < 20
+            # Center emblem pixel must remain opaque!
+            assert cleaned.getpixel((cleaned.width // 2, cleaned.height // 2))[3] > 200
+
+        r_port = client.post(
+            "/api/remove-bg",
+            files={"image": ("portrait.jpg", portrait_bytes, "image/jpeg")},
+            data={"mode": "portrait"},
+        )
+        assert r_port.status_code == 200
+        port_png_res = client.get(r_port.json()["cutout_url"])
+        with Image.open(io.BytesIO(port_png_res.content)) as cleaned_p:
+            assert cleaned_p.mode == "RGBA"
+            assert cleaned_p.getpixel((0, 0))[3] < 25
+
+        # 2. Partner Logo + Primary Logo + Portrait stay strictly inside canvas bounds across all profiles
+        for profile, fmt in [("personal", "post_square"), ("professional", "editorial_card"), ("business", "print_banner")]:
+            res = client.post(
+                "/api/posters/create",
+                files={
+                    "photo": ("portrait.jpg", portrait_bytes, "image/jpeg"),
+                    "logo": ("logo1.jpg", logo1_bytes, "image/jpeg"),
+                    "secondary_logo": ("partner.jpg", partner_logo_bytes, "image/jpeg"),
+                },
+                data={
+                    "profile_type": profile,
+                    "plan_tier": "pro",
+                    "festival_name": "Diwali",
+                    "person_name": "Test User",
+                    "business_name": "Apex Distributors",
+                    "style": "surprise",
+                    "output_format": fmt,
+                    "remove_background": "true",
+                    "use_remote_backdrop": "false",
+                },
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["logo_url"] is not None
+            assert body["secondary_logo_url"] is not None
+
+            # Verify saved partner logo PNG had its white background stripped!
+            sec_img_res = client.get(body["secondary_logo_url"])
+            assert sec_img_res.status_code == 200
+            with Image.open(io.BytesIO(sec_img_res.content)) as sec_png:
+                assert sec_png.getpixel((0, 0))[3] < 20
+
+            v = body["variants"][0]
+            w, h = v["width"], v["height"]
+            l1 = v["editor_layers"]["logo_layer"]
+            l2 = v["editor_layers"]["secondary_logo_layer"]
+            assert l1 is not None and l2 is not None
+            for layer in (l1, l2):
+                assert layer["x"] >= 10 and layer["y"] >= 10
+                assert layer["x"] + layer["w"] <= w - 10
+                assert layer["y"] + layer["h"] <= h - 10
+
+
 def test_large_upload_is_downscaled_and_no_heavy_ml_loaded():
     for heavy in ("torch", "torchvision", "cv2", "rembg", "onnxruntime", "tensorflow", "mediapipe"):
         assert heavy not in sys.modules, f"Heavy dependency unexpectedly loaded: {heavy}"

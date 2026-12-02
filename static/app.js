@@ -11,14 +11,22 @@ const photoInput = document.getElementById("photoInput");
 const dropzone = document.getElementById("dropzone");
 const uploadPreview = document.getElementById("uploadPreview");
 const uploadPlaceholder = document.getElementById("uploadPlaceholder");
+const photoBgStatus = document.getElementById("photoBgStatus");
+const clearPhotoBtn = document.getElementById("clearPhotoBtn");
 
 const logoInput = document.getElementById("logoInput");
+const logoDropzone = document.getElementById("logoDropzone");
 const logoPreview = document.getElementById("logoPreview");
 const logoPlaceholder = document.getElementById("logoPlaceholder");
+const logoBgStatus = document.getElementById("logoBgStatus");
+const clearLogoBtn = document.getElementById("clearLogoBtn");
 
 const secondaryLogoInput = document.getElementById("secondaryLogoInput");
+const secondaryLogoDropzone = document.getElementById("secondaryLogoDropzone");
 const secondaryLogoPreview = document.getElementById("secondaryLogoPreview");
 const secondaryLogoPlaceholder = document.getElementById("secondaryLogoPlaceholder");
+const secondaryLogoBgStatus = document.getElementById("secondaryLogoBgStatus");
+const clearSecondaryLogoBtn = document.getElementById("clearSecondaryLogoBtn");
 const archetypeHint = document.getElementById("archetypeHint");
 const pillOpacityWrap = document.getElementById("pillOpacityWrap");
 
@@ -225,55 +233,313 @@ eventSelect.addEventListener("change", () => {
 });
 eventSearch.addEventListener("input", () => loadEvents());
 
-function handlePhoto(file) {
-  if (!file) return;
-  selectedPhoto = file;
-  const reader = new FileReader();
-  reader.onload = (e) => {
-    uploadPreview.src = e.target.result;
-    uploadPreview.classList.remove("hidden");
-    uploadPlaceholder.classList.add("hidden");
-  };
-  reader.readAsDataURL(file);
-  previewCutoutBtn.disabled = false;
+// =========================================================================
+// UNIFIED BACKGROUND REMOVAL FOR ALL 3 UPLOADS (PORTRAIT + PRIMARY + PARTNER)
+// Runs a real neural segmentation model in the browser (0 MB Render RAM)
+// with fast server-side /api/remove-bg fallback for flat/vector logos & offline.
+// =========================================================================
+let _bgRemovalModulePromise = null;
+
+function getClientNeuralBgRemover() {
+  if (!_bgRemovalModulePromise) {
+    _bgRemovalModulePromise = import("https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm")
+      .then((mod) => mod.removeBackground || (mod.default && mod.default.removeBackground) || mod.default || null)
+      .catch((err) => {
+        console.warn("Client neural BG model unavailable, using fast server fallback:", err);
+        return null;
+      });
+  }
+  return _bgRemovalModulePromise;
 }
 
-photoInput.addEventListener("change", (e) => handlePhoto(e.target.files[0]));
-dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
-dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-dropzone.addEventListener("drop", (e) => {
-  e.preventDefault();
-  dropzone.classList.remove("dragover");
-  if (e.dataTransfer.files.length) handlePhoto(e.dataTransfer.files[0]);
-});
-
-logoInput.addEventListener("change", (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  selectedLogo = f;
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    logoPreview.src = ev.target.result;
-    logoPreview.classList.remove("hidden");
-    logoPlaceholder.classList.add("hidden");
-  };
-  reader.readAsDataURL(f);
-});
-
-if (secondaryLogoInput) {
-  secondaryLogoInput.addEventListener("change", (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    selectedSecondaryLogo = f;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      secondaryLogoPreview.src = ev.target.result;
-      secondaryLogoPreview.classList.remove("hidden");
-      secondaryLogoPlaceholder.classList.add("hidden");
+function fileToImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
     };
-    reader.readAsDataURL(f);
+    img.onerror = (e) => {
+      URL.revokeObjectURL(url);
+      reject(e);
+    };
+    img.src = url;
   });
 }
+
+async function inspectAndResizeUpload(file, maxEdge = 1024) {
+  const img = await fileToImage(file);
+  const scale = Math.min(1, maxEdge / Math.max(img.width, img.height, 1));
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0, w, h);
+  const pixels = g.getImageData(0, 0, w, h).data;
+  let transparentCount = 0;
+  const step = Math.max(4, Math.floor(pixels.length / 40000) * 4);
+  let sampled = 0;
+  for (let i = 3; i < pixels.length; i += step) {
+    sampled++;
+    if (pixels[i] < 240) transparentCount++;
+  }
+  const hasTransparency = sampled > 0 && transparentCount / sampled > 0.025;
+  const blob = await new Promise((res) => c.toBlob(res, "image/png"));
+  const resizedFile = new File([blob], `${(file.name || "upload").replace(/\.[^.]+$/, "")}.png`, { type: "image/png" });
+  return { resizedFile, hasTransparency, dataUrl: c.toDataURL("image/png") };
+}
+
+async function dataUrlToPngFile(dataUrl, baseName) {
+  const resp = await fetch(dataUrl);
+  const blob = await resp.blob();
+  return new File([blob], `${baseName}.png`, { type: "image/png" });
+}
+
+async function serverRemoveBg(file, mode) {
+  const fd = new FormData();
+  fd.append("image", file);
+  fd.append("mode", mode);
+  const data = await fetchJsonSafe("/api/remove-bg", { method: "POST", body: fd });
+  const cleanFile = await dataUrlToPngFile(data.cutout_base64, `${mode}_clean`);
+  return { cleanFile, dataUrl: data.cutout_base64 };
+}
+
+const uploadSlots = {
+  photo: {
+    mode: "portrait",
+    input: photoInput,
+    dropzone: dropzone,
+    preview: uploadPreview,
+    placeholder: uploadPlaceholder,
+    statusEl: photoBgStatus,
+    clearBtn: clearPhotoBtn,
+    rawFile: null,
+    processedFile: null,
+    pendingPromise: null,
+  },
+  logo: {
+    mode: "logo",
+    input: logoInput,
+    dropzone: logoDropzone,
+    preview: logoPreview,
+    placeholder: logoPlaceholder,
+    statusEl: logoBgStatus,
+    clearBtn: clearLogoBtn,
+    rawFile: null,
+    processedFile: null,
+    pendingPromise: null,
+  },
+  secondary_logo: {
+    mode: "logo",
+    input: secondaryLogoInput,
+    dropzone: secondaryLogoDropzone,
+    preview: secondaryLogoPreview,
+    placeholder: secondaryLogoPlaceholder,
+    statusEl: secondaryLogoBgStatus,
+    clearBtn: clearSecondaryLogoBtn,
+    rawFile: null,
+    processedFile: null,
+    pendingPromise: null,
+  },
+};
+
+function syncLegacyUploadVars() {
+  selectedPhoto = removeBgToggle.checked
+    ? (uploadSlots.photo.processedFile || uploadSlots.photo.rawFile)
+    : uploadSlots.photo.rawFile;
+  selectedLogo = removeBgToggle.checked
+    ? (uploadSlots.logo.processedFile || uploadSlots.logo.rawFile)
+    : uploadSlots.logo.rawFile;
+  selectedSecondaryLogo = removeBgToggle.checked
+    ? (uploadSlots.secondary_logo.processedFile || uploadSlots.secondary_logo.rawFile)
+    : uploadSlots.secondary_logo.rawFile;
+  previewCutoutBtn.disabled = !uploadSlots.photo.rawFile;
+}
+
+function setSlotStatus(slot, text, stateClass = "") {
+  if (!slot.statusEl) return;
+  if (!text) {
+    slot.statusEl.classList.add("hidden");
+    slot.statusEl.textContent = "";
+    slot.statusEl.className = "bg-status hidden";
+    return;
+  }
+  slot.statusEl.textContent = text;
+  slot.statusEl.className = `bg-status ${stateClass}`.trim();
+}
+
+function clearUploadSlot(slotKey) {
+  const slot = uploadSlots[slotKey];
+  if (!slot) return;
+  slot.rawFile = null;
+  slot.processedFile = null;
+  slot.pendingPromise = null;
+  if (slot.input) slot.input.value = "";
+  if (slot.preview) {
+    slot.preview.src = "";
+    slot.preview.classList.add("hidden");
+  }
+  if (slot.placeholder) slot.placeholder.classList.remove("hidden");
+  if (slot.clearBtn) slot.clearBtn.classList.add("hidden");
+  setSlotStatus(slot, "");
+  if (slotKey === "photo") {
+    studioState.cutout_id = null;
+    studioState.cutout_url = null;
+  } else if (slotKey === "logo") {
+    studioState.logo_id = null;
+    studioState.logo_url = null;
+  } else if (slotKey === "secondary_logo") {
+    studioState.secondary_logo_id = null;
+    studioState.secondary_logo_url = null;
+  }
+  syncLegacyUploadVars();
+}
+
+async function processUploadSlot(slotKey, file) {
+  const slot = uploadSlots[slotKey];
+  if (!slot || !file) return;
+
+  slot.rawFile = file;
+  slot.processedFile = null;
+  if (slot.clearBtn) slot.clearBtn.classList.remove("hidden");
+  if (slot.placeholder) slot.placeholder.classList.add("hidden");
+  if (slot.preview) {
+    slot.preview.classList.remove("hidden");
+    slot.preview.src = URL.createObjectURL(file);
+  }
+  syncLegacyUploadVars();
+
+  if (!removeBgToggle.checked) {
+    setSlotStatus(slot, "Original Ready", "done");
+    return;
+  }
+
+  const task = (async () => {
+    try {
+      setSlotStatus(slot, "⏳ Analyzing image...", "busy");
+      const maxEdge = slot.mode === "portrait" ? 1024 : 768;
+      const { resizedFile, hasTransparency, dataUrl } = await inspectAndResizeUpload(file, maxEdge);
+
+      if (hasTransparency) {
+        slot.processedFile = resizedFile;
+        slot.preview.src = dataUrl;
+        setSlotStatus(slot, "✅ Transparent PNG", "done");
+        syncLegacyUploadVars();
+        return;
+      }
+
+      if (slot.mode === "logo") {
+        // Logos: crisp border-seeded edge removal preserves sharp brand typography;
+        // if background is complex/photographic, automatically invoke client-side neural model!
+        setSlotStatus(slot, "⏳ Removing Logo BG...", "busy");
+        const srv = await serverRemoveBg(resizedFile, "logo");
+        const srvCheck = await inspectAndResizeUpload(srv.cleanFile, maxEdge);
+        if (srvCheck.hasTransparency) {
+          slot.processedFile = srv.cleanFile;
+          slot.preview.src = srv.dataUrl;
+          setSlotStatus(slot, "✅ Logo BG Removed", "done");
+          syncLegacyUploadVars();
+          return;
+        }
+        const removeBg = await getClientNeuralBgRemover();
+        if (removeBg) {
+          setSlotStatus(slot, "⏳ Neural BG Model...", "busy");
+          const outBlob = await removeBg(resizedFile);
+          const neuralFile = new File([outBlob], `${slotKey}_cutout.png`, { type: "image/png" });
+          slot.processedFile = neuralFile;
+          slot.preview.src = URL.createObjectURL(outBlob);
+          setSlotStatus(slot, "✅ BG Removed", "done");
+        } else {
+          slot.processedFile = srv.cleanFile;
+          slot.preview.src = srv.dataUrl;
+          setSlotStatus(slot, "✅ Logo Ready", "done");
+        }
+        syncLegacyUploadVars();
+        return;
+      }
+
+      // Portrait: run client-side neural segmentation model (0 MB server RAM!), fallback to server /api/remove-bg
+      setSlotStatus(slot, "⏳ Neural BG Removal...", "busy");
+      const removeBg = await getClientNeuralBgRemover();
+      if (removeBg) {
+        try {
+          const outBlob = await removeBg(resizedFile);
+          const neuralFile = new File([outBlob], "portrait_cutout.png", { type: "image/png" });
+          slot.processedFile = neuralFile;
+          slot.preview.src = URL.createObjectURL(outBlob);
+          setSlotStatus(slot, "✅ BG Removed", "done");
+          syncLegacyUploadVars();
+          return;
+        } catch (neuralErr) {
+          console.warn("Neural portrait BG removal fell back to server:", neuralErr);
+        }
+      }
+      const srv = await serverRemoveBg(resizedFile, "portrait");
+      slot.processedFile = srv.cleanFile;
+      slot.preview.src = srv.dataUrl;
+      setSlotStatus(slot, "✅ Cutout Ready", "done");
+      syncLegacyUploadVars();
+    } catch (err) {
+      console.warn(`Background removal fallback for ${slotKey}:`, err);
+      slot.processedFile = file;
+      setSlotStatus(slot, "Uploaded (Server BG)", "done");
+      syncLegacyUploadVars();
+    }
+  })();
+
+  slot.pendingPromise = task;
+  await task;
+}
+
+function bindUploadSlot(slotKey) {
+  const slot = uploadSlots[slotKey];
+  if (!slot || !slot.input) return;
+  slot.input.addEventListener("change", (e) => {
+    if (e.target.files && e.target.files[0]) processUploadSlot(slotKey, e.target.files[0]);
+  });
+  if (slot.dropzone) {
+    slot.dropzone.addEventListener("dragover", (e) => { e.preventDefault(); slot.dropzone.classList.add("dragover"); });
+    slot.dropzone.addEventListener("dragleave", () => slot.dropzone.classList.remove("dragover"));
+    slot.dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      slot.dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files.length) {
+        processUploadSlot(slotKey, e.dataTransfer.files[0]);
+      }
+    });
+  }
+  if (slot.clearBtn) {
+    slot.clearBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearUploadSlot(slotKey);
+    });
+  }
+}
+
+bindUploadSlot("photo");
+bindUploadSlot("logo");
+bindUploadSlot("secondary_logo");
+
+removeBgToggle.addEventListener("change", () => {
+  for (const key of Object.keys(uploadSlots)) {
+    const slot = uploadSlots[key];
+    if (!slot.rawFile) continue;
+    if (removeBgToggle.checked && !slot.processedFile) {
+      processUploadSlot(key, slot.rawFile);
+    } else if (!removeBgToggle.checked) {
+      slot.preview.src = URL.createObjectURL(slot.rawFile);
+      setSlotStatus(slot, "Original Ready", "done");
+    } else if (slot.processedFile) {
+      slot.preview.src = URL.createObjectURL(slot.processedFile);
+      setSlotStatus(slot, "✅ BG Removed", "done");
+    }
+  }
+  syncLegacyUploadVars();
+});
 
 function setTab(tabName) {
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
@@ -885,12 +1151,16 @@ function rebuildVariantStrip() {
 // API ACTIONS (CUTOUT, CREATE POSTERS, REGENERATE VARIATION, DOWNLOAD)
 // =========================================================================
 previewCutoutBtn.addEventListener("click", async () => {
-  if (!selectedPhoto) return;
-  showLoading("Preparing waist-up portrait cutout...");
+  if (!uploadSlots.photo.rawFile) return;
+  showLoading("Preparing transparent portrait cutout...");
   previewCutoutBtn.disabled = true;
-  const fd = new FormData();
-  fd.append("photo", selectedPhoto);
   try {
+    if (uploadSlots.photo.pendingPromise) {
+      await uploadSlots.photo.pendingPromise;
+    }
+    syncLegacyUploadVars();
+    const fd = new FormData();
+    fd.append("photo", selectedPhoto || uploadSlots.photo.rawFile);
     const data = await fetchJsonSafe("/api/cutout", { method: "POST", body: fd });
     cutoutResultImg.src = data.cutout_base64;
     loader.classList.add("hidden");
@@ -908,13 +1178,23 @@ previewCutoutBtn.addEventListener("click", async () => {
 
 async function runPosterGeneration(customSeed = null) {
   const mode = document.getElementById("styleSelect").value;
+  showLoading("Finishing background removal on uploaded images...");
+  generateBtn.disabled = true;
+  regenerateVariationBtn.disabled = true;
+
+  // Ensure all 3 upload slots finish background removal before submitting
+  await Promise.all(
+    Object.values(uploadSlots)
+      .map((s) => s.pendingPromise)
+      .filter(Boolean)
+  );
+  syncLegacyUploadVars();
+
   showLoading(
     mode === "all"
       ? "Directing 4 unique festival scenes & layouts (Traditional, Modern, Royal, Premium)..."
       : "Directing a unique festival scene, layout & custom greeting..."
   );
-  generateBtn.disabled = true;
-  regenerateVariationBtn.disabled = true;
 
   const fd = new FormData(posterForm);
   fd.set("remove_background", removeBgToggle.checked ? "true" : "false");

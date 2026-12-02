@@ -15,7 +15,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from app.data.event_catalog import find_event_by_id, get_events_by_month, load_event_library
 from app.data.festivals import DEFAULT_GREETINGS, FESTIVALS, get_festival
 from app.engine.compositor import PosterRequestOptions, render_poster
-from app.engine.cutout import MAX_PORTRAIT_DIM, cutout_processor
+from app.engine.cutout import MAX_PORTRAIT_DIM, cutout_processor, remove_logo_background
 from app.engine.poster_builder import (
     OutputFormat,
     PlanTier,
@@ -200,6 +200,54 @@ async def extract_portrait_cutout(photo: UploadFile = File(...)):
         gc.collect()
 
 
+@router.post("/remove-bg", response_model=CutoutResponse)
+async def remove_any_upload_background(
+    image: UploadFile = File(...),
+    mode: Literal["portrait", "logo"] = Form(default="logo"),
+):
+    """Unified lightweight background removal endpoint for Portrait, Primary Logo, and Partner Logo."""
+    source_img: Optional[Image.Image] = None
+    out_rgba: Optional[Image.Image] = None
+    result = None
+    try:
+        source_img = await _read_upload_image(image)
+        if mode == "portrait":
+            result = cutout_processor.extract_subject(source_img)
+            out_rgba = result.cropped_portrait
+        else:
+            out_rgba = remove_logo_background(source_img)
+
+        prefix = "cutout" if mode == "portrait" else "logo_clean"
+        filename = f"{prefix}_{uuid.uuid4().hex[:10]}.png"
+        out_rgba.save(OUTPUTS_DIR / filename, format="PNG")
+        width, height = out_rgba.size
+
+        buf = io.BytesIO()
+        try:
+            out_rgba.save(buf, format="PNG")
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        finally:
+            buf.close()
+
+        return CutoutResponse(
+            width=width,
+            height=height,
+            cutout_url=f"/api/outputs/{filename}",
+            cutout_base64=f"data:image/png;base64,{b64}",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+    finally:
+        if result is not None:
+            _safe_close(result.cutout_rgba, result.mask, result.cropped_portrait)
+        elif out_rgba is not None:
+            _safe_close(out_rgba)
+        _safe_close(source_img)
+        gc.collect()
+
+
 @router.post("/posters/create", response_model=PosterCreateResponse)
 async def create_poster_variants(
     photo: Optional[UploadFile] = File(default=None),
@@ -280,7 +328,7 @@ async def create_poster_variants(
         logo_url: Optional[str] = None
         if logo_img is not None:
             logo_id = f"logo_{uuid.uuid4().hex[:10]}.png"
-            logo_rgba = logo_img.convert("RGBA")
+            logo_rgba = remove_logo_background(logo_img) if remove_background else logo_img.convert("RGBA")
             logo_rgba.save(OUTPUTS_DIR / logo_id, format="PNG")
             logo_url = f"/api/outputs/{logo_id}"
             _safe_close(logo_img)
@@ -290,7 +338,7 @@ async def create_poster_variants(
         secondary_logo_url: Optional[str] = None
         if secondary_logo_img is not None:
             secondary_logo_id = f"logo2_{uuid.uuid4().hex[:10]}.png"
-            sec_rgba = secondary_logo_img.convert("RGBA")
+            sec_rgba = remove_logo_background(secondary_logo_img) if remove_background else secondary_logo_img.convert("RGBA")
             sec_rgba.save(OUTPUTS_DIR / secondary_logo_id, format="PNG")
             secondary_logo_url = f"/api/outputs/{secondary_logo_id}"
             _safe_close(secondary_logo_img)

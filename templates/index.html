@@ -92,40 +92,54 @@
         <div class="step-block">
           <h2>Step 5 · Upload Photo &amp; Details</h2>
           <div class="upload-row-3">
-            <label class="dropzone" id="dropzone" for="photoInput">
-              <input type="file" id="photoInput" accept="image/*" hidden />
-              <img id="uploadPreview" class="upload-preview hidden" alt="User Portrait" />
-              <div id="uploadPlaceholder" class="upload-placeholder">
-                <div class="upload-icon">📸</div>
-                <strong>Your Portrait</strong>
-                <span>Waist-Up PNG / Photo</span>
-              </div>
-            </label>
-            <label class="dropzone dropzone-sm" id="logoDropzone" for="logoInput">
-              <input type="file" id="logoInput" accept="image/*" hidden />
-              <img id="logoPreview" class="upload-preview hidden" alt="Primary Logo Preview" />
-              <div id="logoPlaceholder" class="upload-placeholder">
-                <div class="upload-icon">🏷️</div>
-                <strong>Primary Logo</strong>
-                <span>Crest / Brand</span>
-              </div>
-            </label>
-            <label class="dropzone dropzone-sm" id="secondaryLogoDropzone" for="secondaryLogoInput">
-              <input type="file" id="secondaryLogoInput" accept="image/*" hidden />
-              <img id="secondaryLogoPreview" class="upload-preview hidden" alt="Secondary Logo Preview" />
-              <div id="secondaryLogoPlaceholder" class="upload-placeholder">
-                <div class="upload-icon">🤝</div>
-                <strong>Partner Logo</strong>
-                <span>Optional 2nd Brand</span>
-              </div>
-            </label>
+            <div class="upload-card">
+              <button type="button" id="clearPhotoBtn" class="upload-clear hidden" title="Remove Portrait">✕</button>
+              <label class="dropzone" id="dropzone" for="photoInput">
+                <input type="file" id="photoInput" accept="image/*" hidden />
+                <img id="uploadPreview" class="upload-preview checker-bg hidden" alt="User Portrait" />
+                <div id="uploadPlaceholder" class="upload-placeholder">
+                  <div class="upload-icon">📸</div>
+                  <strong>Your Portrait</strong>
+                  <span>Auto BG Removal</span>
+                </div>
+              </label>
+              <div id="photoBgStatus" class="bg-status hidden"></div>
+            </div>
+
+            <div class="upload-card">
+              <button type="button" id="clearLogoBtn" class="upload-clear hidden" title="Remove Primary Logo">✕</button>
+              <label class="dropzone dropzone-sm" id="logoDropzone" for="logoInput">
+                <input type="file" id="logoInput" accept="image/*" hidden />
+                <img id="logoPreview" class="upload-preview checker-bg hidden" alt="Primary Logo Preview" />
+                <div id="logoPlaceholder" class="upload-placeholder">
+                  <div class="upload-icon">🏷️</div>
+                  <strong>Primary Logo</strong>
+                  <span>Auto BG Removal</span>
+                </div>
+              </label>
+              <div id="logoBgStatus" class="bg-status hidden"></div>
+            </div>
+
+            <div class="upload-card">
+              <button type="button" id="clearSecondaryLogoBtn" class="upload-clear hidden" title="Remove Partner Logo">✕</button>
+              <label class="dropzone dropzone-sm" id="secondaryLogoDropzone" for="secondaryLogoInput">
+                <input type="file" id="secondaryLogoInput" accept="image/*" hidden />
+                <img id="secondaryLogoPreview" class="upload-preview checker-bg hidden" alt="Partner Logo Preview" />
+                <div id="secondaryLogoPlaceholder" class="upload-placeholder">
+                  <div class="upload-icon">🤝</div>
+                  <strong>Partner Logo</strong>
+                  <span>Auto BG Removal</span>
+                </div>
+              </label>
+              <div id="secondaryLogoBgStatus" class="bg-status hidden"></div>
+            </div>
           </div>
 
           <div class="inline-actions">
-            <button type="button" id="previewCutoutBtn" class="btn-secondary" disabled>✂️ Preview Cutout</button>
+            <button type="button" id="previewCutoutBtn" class="btn-secondary" disabled>✂️ Preview Portrait Cutout</button>
             <label class="toggle-check">
               <input type="checkbox" id="removeBgToggle" checked />
-              <span>Soft Waist-Up Portrait Cutout</span>
+              <span>Auto Background Removal (All 3 Uploads)</span>
             </label>
           </div>
 

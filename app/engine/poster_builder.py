@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.engine.flux_client import create_local_art_fallback, generate_flux_image
-from app.engine.cutout import CutoutResult, cutout_processor, normalize_and_downscale
+from app.engine.cutout import CutoutResult, cutout_processor, normalize_and_downscale, remove_logo_background
 from app.engine.harmonizer import harmonize_portrait
 from app.engine.style_director import (
     PosterBlueprint,
@@ -608,6 +608,25 @@ def _paste_waist_up_portrait(
     return {"x": px, "y": py, "w": tw, "h": th}
 
 
+def _logo_needs_light_badge(logo_img: Image.Image, canvas: Image.Image, cx: int, cy: int) -> bool:
+    """Samples the actual backdrop pixels behind the logo slot; adds a soft ivory badge only when a dark logo sits on a dark backdrop."""
+    cw, ch = canvas.size
+    x0, y0 = max(0, cx - 40), max(0, cy - 28)
+    x1, y1 = min(cw, cx + 40), min(ch, cy + 28)
+    bg_crop = np.asarray(canvas.crop((x0, y0, x1, y1)).convert("RGB"), dtype=np.float32)
+    bg_lum = float(np.mean(0.299 * bg_crop[:, :, 0] + 0.587 * bg_crop[:, :, 1] + 0.114 * bg_crop[:, :, 2]))
+    if bg_lum >= 145.0:
+        return False
+
+    rgba = logo_img.convert("RGBA")
+    arr = np.asarray(rgba, dtype=np.float32)
+    opaque = arr[:, :, 3] > 60
+    if not np.any(opaque):
+        return False
+    logo_lum = float(np.mean(0.299 * arr[:, :, 0][opaque] + 0.587 * arr[:, :, 1][opaque] + 0.114 * arr[:, :, 2][opaque]))
+    return logo_lum < 140.0
+
+
 def _paste_logo_in_box(
     canvas: Image.Image,
     logo_img: Image.Image,
@@ -625,13 +644,14 @@ def _paste_logo_in_box(
     if framed:
         pad = 10
         bw, bh = nw + pad * 2, nh + pad * 2
-        lx, ly = max(8, cx - bw // 2), max(8, cy - bh // 2)
+        lx = max(12, min(canvas.width - bw - 12, cx - bw // 2))
+        ly = max(12, min(canvas.height - bh - 12, cy - bh // 2))
         badge = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
         ImageDraw.Draw(badge).rounded_rectangle(
             (0, 0, bw - 1, bh - 1),
             radius=14,
-            fill=(255, 255, 255, 240),
-            outline=(212, 165, 58, 230),
+            fill=(255, 255, 255, 238),
+            outline=(212, 165, 58, 225),
             width=2,
         )
         badge.alpha_composite(resized, (pad, pad))
@@ -640,7 +660,8 @@ def _paste_logo_in_box(
         resized.close()
         return {"x": lx, "y": ly, "w": bw, "h": bh, "framed": True}
 
-    lx, ly = max(8, cx - nw // 2), max(8, cy - nh // 2)
+    lx = max(12, min(canvas.width - nw - 12, cx - nw // 2))
+    ly = max(12, min(canvas.height - nh - 12, cy - nh // 2))
     canvas.alpha_composite(resized, (lx, ly))
     resized.close()
     return {"x": lx, "y": ly, "w": nw, "h": nh, "framed": False}
@@ -842,32 +863,88 @@ def _compose_parametric_poster(
         final_canvas.alpha_composite(pl)
         pl.close()
 
-    # 8. Composite Primary & Secondary Logos (collision-free!)
+    # 8. Composite Primary & Partner Logos (strictly clamped, collision-free, auto-contrast!)
     logo1_rect: Optional[Dict[str, Any]] = None
     logo2_rect: Optional[Dict[str, Any]] = None
+
     if dna.footer_module == "corporate_dual_lockup":
         f_pad = int(w * 0.09)
+        inner_w = w - 2 * f_pad
         box_y0, box_y1 = fy + int(fh * 0.08), h - int(fh * 0.16)
+        box_h = max(48, box_y1 - box_y0)
         fcy = (box_y0 + box_y1) // 2
-        lmax = int((box_y1 - box_y0) * 0.68)
+        slot_w = int(inner_w * 0.21)
+        slot_max_w = max(56, slot_w - 28)
+        slot_max_h = max(40, int(box_h * 0.68))
+
         if logo_primary is not None:
-            logo1_rect = _paste_logo_in_box(final_canvas, logo_primary, f_pad + int((w - 2 * f_pad) * 0.11), fcy, lmax * 2, lmax, framed=False)
-            if logo_secondary is not None or spec.business_name.strip():
-                ImageDraw.Draw(final_canvas).line((f_pad + int((w - 2 * f_pad) * 0.22), box_y0 + 18, f_pad + int((w - 2 * f_pad) * 0.22), box_y1 - 18), fill=(*gold, 160), width=2)
+            l1_cx = f_pad + slot_w // 2
+            l1_framed = _logo_needs_light_badge(logo_primary, final_canvas, l1_cx, fcy)
+            logo1_rect = _paste_logo_in_box(
+                final_canvas, logo_primary, l1_cx, fcy, slot_max_w, slot_max_h, framed=l1_framed
+            )
+            div_x = f_pad + slot_w
+            ImageDraw.Draw(final_canvas).line((div_x, box_y0 + 16, div_x, box_y1 - 16), fill=(*gold, 175), width=2)
         if logo_secondary is not None:
-            logo2_rect = _paste_logo_in_box(final_canvas, logo_secondary, w - f_pad - int((w - 2 * f_pad) * 0.11), fcy, lmax * 2, lmax, framed=False)
-            ImageDraw.Draw(final_canvas).line((w - f_pad - int((w - 2 * f_pad) * 0.22), box_y0 + 18, w - f_pad - int((w - 2 * f_pad) * 0.22), box_y1 - 18), fill=(*gold, 160), width=2)
+            l2_cx = w - f_pad - slot_w // 2
+            l2_framed = _logo_needs_light_badge(logo_secondary, final_canvas, l2_cx, fcy)
+            logo2_rect = _paste_logo_in_box(
+                final_canvas, logo_secondary, l2_cx, fcy, slot_max_w, slot_max_h, framed=l2_framed
+            )
+            div_x2 = w - f_pad - slot_w
+            ImageDraw.Draw(final_canvas).line((div_x2, box_y0 + 16, div_x2, box_y1 - 16), fill=(*gold, 175), width=2)
     else:
-        if logo_primary is not None:
-            if crest_anchor is not None:
-                cx, cy, cr = crest_anchor
-                logo1_rect = _paste_logo_in_box(final_canvas, logo_primary, cx, cy, int(cr * 1.55), int(cr * 1.55), framed=False)
-            else:
-                lx = int(w * 0.45) if dna.layout_pattern == "split_text_left_art_right" else int(w * 0.08)
-                ly = int(h * 0.068)
-                logo1_rect = _paste_logo_in_box(final_canvas, logo_primary, lx, ly, int(88 * s), int(88 * s), framed=True)
-        if logo_secondary is not None:
-            logo2_rect = _paste_logo_in_box(final_canvas, logo_secondary, int(w * 0.92), int(h * 0.068), int(84 * s), int(84 * s), framed=True)
+        logo_max_w = int(124 * s)
+        logo_max_h = int(72 * s)
+        # Keep logos strictly clear of top garlands, hanging brass lamps, bells, and lanterns!
+        has_side_lamps = dna.top_frame in ("marigold_toran", "temple_bells", "crescent_lanterns")
+        safe_logo_y = int(h * 0.118) if has_side_lamps else int(h * 0.068)
+        left_cx = int(w * 0.18) if has_side_lamps else int(w * 0.11)
+        right_cx = int(w * 0.82) if has_side_lamps else int(w * 0.89)
+
+        if dna.layout_pattern == "split_text_left_art_right":
+            # Top-right is occupied by hero artwork -> lockup Primary & Partner Logo neatly side-by-side at top-left
+            if logo_primary is not None and logo_secondary is not None:
+                l1_cx = int(w * 0.15) if has_side_lamps else int(w * 0.11)
+                l2_cx = l1_cx + int(w * 0.16)
+                logo1_rect = _paste_logo_in_box(
+                    final_canvas, logo_primary, l1_cx, safe_logo_y, int(102 * s), int(64 * s),
+                    framed=_logo_needs_light_badge(logo_primary, final_canvas, l1_cx, safe_logo_y),
+                )
+                div_x = (l1_cx + l2_cx) // 2
+                ImageDraw.Draw(final_canvas).line((div_x, safe_logo_y - int(24 * s), div_x, safe_logo_y + int(24 * s)), fill=(*gold, 195), width=2)
+                logo2_rect = _paste_logo_in_box(
+                    final_canvas, logo_secondary, l2_cx, safe_logo_y, int(102 * s), int(64 * s),
+                    framed=_logo_needs_light_badge(logo_secondary, final_canvas, l2_cx, safe_logo_y),
+                )
+            elif logo_primary is not None:
+                c_x = int(w * 0.40)
+                logo1_rect = _paste_logo_in_box(
+                    final_canvas, logo_primary, c_x, safe_logo_y, logo_max_w, logo_max_h,
+                    framed=_logo_needs_light_badge(logo_primary, final_canvas, c_x, safe_logo_y),
+                )
+            elif logo_secondary is not None:
+                c_x = int(w * 0.40)
+                logo2_rect = _paste_logo_in_box(
+                    final_canvas, logo_secondary, c_x, safe_logo_y, logo_max_w, logo_max_h,
+                    framed=_logo_needs_light_badge(logo_secondary, final_canvas, c_x, safe_logo_y),
+                )
+        else:
+            if logo_primary is not None:
+                if crest_anchor is not None:
+                    cx, cy, cr = crest_anchor
+                    logo1_rect = _paste_logo_in_box(final_canvas, logo_primary, cx, cy, int(cr * 1.55), int(cr * 1.55), framed=False)
+                else:
+                    logo1_rect = _paste_logo_in_box(
+                        final_canvas, logo_primary, left_cx, safe_logo_y, logo_max_w, logo_max_h,
+                        framed=_logo_needs_light_badge(logo_primary, final_canvas, left_cx, safe_logo_y),
+                    )
+            if logo_secondary is not None:
+                sec_y = int(h * 0.148) if crest_anchor is not None else safe_logo_y
+                logo2_rect = _paste_logo_in_box(
+                    final_canvas, logo_secondary, right_cx, sec_y, logo_max_w, logo_max_h,
+                    framed=_logo_needs_light_badge(logo_secondary, final_canvas, right_cx, sec_y),
+                )
 
     # 9. Render All Editable Text Layers inside Spatial Solver Zones (ZERO overlaps!)
     draw = ImageDraw.Draw(final_canvas)
@@ -1245,9 +1322,17 @@ def build_festival_poster(
         if cutout_res is None:
             p_src.close()
 
+    clean_logo1 = remove_logo_background(logo_image) if (logo_image is not None and spec.remove_background) else logo_image
+    clean_logo2 = remove_logo_background(secondary_logo_image) if (secondary_logo_image is not None and spec.remove_background) else secondary_logo_image
+
     final_rgba, clean_stage_rgb, editor_layers = _compose_parametric_poster(
-        w, h, hero_art, portrait_rgba, logo_image, secondary_logo_image, spec, bp
+        w, h, hero_art, portrait_rgba, clean_logo1, clean_logo2, spec, bp
     )
+
+    if clean_logo1 is not None and clean_logo1 is not logo_image:
+        clean_logo1.close()
+    if clean_logo2 is not None and clean_logo2 is not secondary_logo_image:
+        clean_logo2.close()
 
     if spec.plan_tier == "free":
         _apply_free_watermark(final_rgba)
