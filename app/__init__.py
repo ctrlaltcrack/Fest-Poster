@@ -1,0 +1,1 @@
+"""FestivePoster FastAPI Application Package."""

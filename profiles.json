@@ -1,0 +1,16 @@
+{
+  "default": {
+    "profile_type": "professional",
+    "plan_tier": "pro",
+    "portrait_image_path": "1000142695.png",
+    "logo_image_path": "",
+    "person_name": "Akshara Paul",
+    "designation": "Creative Lead & Event Coordinator",
+    "business_name": "FestivePoster Studio",
+    "phone": "+91 98765 43210",
+    "email": "",
+    "address": "Hyderabad, Telangana",
+    "social_media": "",
+    "family_members": "Paul Family, Parents, Siblings & Relatives"
+  }
+}

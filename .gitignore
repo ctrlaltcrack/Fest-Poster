@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+outputs/
+models/torch_cache/
+
+mini.py
+
+mini.py
