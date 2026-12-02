@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import gc
 import io
+import random
 import uuid
 from pathlib import Path
 from typing import List, Literal, Optional
@@ -58,7 +59,8 @@ RatioChoice = Literal["9:16", "4:5", "1:1", "16:9"]
 VARIANT_LABELS = {
     "traditional": "Poster A — Traditional",
     "modern": "Poster B — Modern",
-    "premium": "Poster C — Premium",
+    "royal": "Poster C — Royal",
+    "premium": "Poster D — Premium",
 }
 
 
@@ -162,7 +164,7 @@ def get_festival_greetings(festival_id: str) -> GreetingsResponse:
 
 @router.post("/cutout", response_model=CutoutResponse)
 async def extract_portrait_cutout(photo: UploadFile = File(...)):
-    """Prepares a downscaled transparent portrait PNG cleanly within low-RAM limits."""
+    """Prepares a downscaled waist-up transparent portrait PNG cleanly within low-RAM limits."""
     source_img: Optional[Image.Image] = None
     result = None
     try:
@@ -201,13 +203,16 @@ async def extract_portrait_cutout(photo: UploadFile = File(...)):
 async def create_poster_variants(
     photo: Optional[UploadFile] = File(default=None),
     logo: Optional[UploadFile] = File(default=None),
+    secondary_logo: Optional[UploadFile] = File(default=None),
     profile_type: ProfileType = Form(default="personal"),
     plan_tier: PlanTier = Form(default="pro"),
     event_id: str = Form(default=""),
-    festival_name: str = Form(default="Happy Sankranti"),
-    greeting_message: str = Form(default="May this auspicious festival bring health, prosperity, and joy to your home."),
+    festival_name: str = Form(default=""),
+    greeting_message: str = Form(default=""),
+    significance_text: str = Form(default=""),
     person_name: str = Form(default=""),
     designation: str = Form(default=""),
+    credentials: str = Form(default=""),
     business_name: str = Form(default=""),
     phone: str = Form(default=""),
     email: str = Form(default=""),
@@ -215,30 +220,43 @@ async def create_poster_variants(
     social_media: str = Form(default=""),
     family_members: str = Form(default=""),
     food_items: str = Form(default=""),
-    style: Literal["traditional", "modern", "premium", "all"] = Form(default="all"),
+    service_highlights: str = Form(default=""),
+    style: Literal["traditional", "modern", "royal", "premium", "all"] = Form(default="traditional"),
     output_format: OutputFormat = Form(default="post_square"),
     remove_background: bool = Form(default=True),
     use_remote_backdrop: bool = Form(default=True),
+    variation_seed: Optional[int] = Form(default=None),
 ):
     """
-    Creates Poster A (Traditional), Poster B (Modern), and/or Poster C (Premium)
-    ready for social media posting or 300-DPI banner printing (PNG + Print PDF).
+    Runs the 3-Archetype Commercial Scene Director -> Uninhabited Artwork Synthesis ->
+    Commercial Pillow Compositor pipeline. Returns rendered posters AND structured
+    editable layer metadata + clean archetype stage for Step 8 Canva Editor.
     """
     subject_img: Optional[Image.Image] = None
     logo_img: Optional[Image.Image] = None
+    secondary_logo_img: Optional[Image.Image] = None
     pre_cutout_img: Optional[Image.Image] = None
     try:
         subject_img = await _read_upload_image(photo) if photo is not None and photo.filename else None
         logo_img = await _read_upload_image(logo) if logo is not None and logo.filename else None
+        secondary_logo_img = (
+            await _read_upload_image(secondary_logo)
+            if secondary_logo is not None and secondary_logo.filename
+            else None
+        )
 
-        visual_theme = ""
-        resolved_festival = festival_name.strip() or "Festive Greetings"
-        if event_id.strip():
-            evt = find_event_by_id(event_id.strip())
-            if evt:
-                visual_theme = evt.get("visual_theme", "")
-                if not festival_name.strip():
-                    resolved_festival = f"Happy {evt.get('short_name', 'Festival')}"
+        # Match exact event metadata from the 240-event Jan–Dec library so scenes & copy never mismatch
+        evt = find_event_by_id(event_id.strip()) if event_id.strip() else None
+        if evt is None and festival_name.strip():
+            evt = find_event_by_id(festival_name.strip())
+
+        visual_theme = evt.get("visual_theme", "") if evt else ""
+        date_period = evt.get("date_period", "") if evt else ""
+        region = evt.get("region", "") if evt else ""
+        resolved_festival = (
+            festival_name.strip()
+            or (evt.get("short_name", "Festive Celebration") if evt else "Festive Celebration")
+        )
 
         cutout_id: Optional[str] = None
         cutout_url: Optional[str] = None
@@ -258,30 +276,50 @@ async def create_poster_variants(
             subject_img = None
 
         logo_id: Optional[str] = None
+        logo_url: Optional[str] = None
         if logo_img is not None:
             logo_id = f"logo_{uuid.uuid4().hex[:10]}.png"
             logo_rgba = logo_img.convert("RGBA")
             logo_rgba.save(OUTPUTS_DIR / logo_id, format="PNG")
+            logo_url = f"/api/outputs/{logo_id}"
             _safe_close(logo_img)
             logo_img = logo_rgba
 
+        secondary_logo_id: Optional[str] = None
+        secondary_logo_url: Optional[str] = None
+        if secondary_logo_img is not None:
+            secondary_logo_id = f"logo2_{uuid.uuid4().hex[:10]}.png"
+            sec_rgba = secondary_logo_img.convert("RGBA")
+            sec_rgba.save(OUTPUTS_DIR / secondary_logo_id, format="PNG")
+            secondary_logo_url = f"/api/outputs/{secondary_logo_id}"
+            _safe_close(secondary_logo_img)
+            secondary_logo_img = sec_rgba
+
         styles_to_run: List[WorkflowStyle] = (
-            ["traditional", "modern", "premium"] if style == "all" else [style]
+            ["traditional", "modern", "royal", "premium"] if style == "all" else [style]
         )
         family_list = _split_list(family_members)
         food_list = _split_list(food_items)
+        service_list = _split_list(service_highlights)
 
+        base_seed = variation_seed if variation_seed is not None else random.randint(1000, 999999)
         variants: List[PosterVariantItem] = []
-        for st in styles_to_run:
+
+        for idx, st in enumerate(styles_to_run):
+            variant_seed = base_seed + idx * 7919
             spec = PosterSpec(
                 profile_type=profile_type,
                 plan_tier=plan_tier,
                 event_id=event_id,
                 festival_name=resolved_festival,
+                date_period=date_period,
+                region=region,
                 visual_theme=visual_theme,
                 greeting_message=greeting_message,
+                significance_text=significance_text,
                 person_name=person_name,
                 designation=designation,
+                credentials=credentials,
                 business_name=business_name,
                 phone=phone,
                 email=email,
@@ -289,31 +327,33 @@ async def create_poster_variants(
                 social_media=social_media,
                 family_members=family_list,
                 food_items=food_list,
+                service_highlights=service_list,
                 style=st,
                 output_format=output_format,
                 remove_background=False,
                 use_remote_backdrop=use_remote_backdrop,
+                variation_seed=variant_seed,
             )
             out = build_festival_poster(
                 spec=spec,
                 subject_image=pre_cutout_img,
                 logo_image=logo_img,
+                secondary_logo_image=secondary_logo_img,
             )
             try:
                 tok = uuid.uuid4().hex[:8]
-                bg_id = f"bg_{st}_{tok}.png"
-                bg_rgb = out.background_rgba.convert("RGB")
-                try:
-                    bg_rgb.save(OUTPUTS_DIR / bg_id, format="PNG")
-                finally:
-                    bg_rgb.close()
+                bg_id = f"stage_{st}_{tok}.png"
+                out.clean_stage_rgb.save(OUTPUTS_DIR / bg_id, format="PNG")
 
                 stem = f"poster_{st}_{output_format}_{tok}"
                 png_name, pdf_name = _save_poster_and_pdf(out.poster_rgb, stem, out.dpi)
                 width, height = out.poster_rgb.size
                 dpi_val = out.dpi
+                archetype = out.blueprint.archetype
+                v_seed = out.blueprint.variation_seed
+                layers = out.editor_layers
             finally:
-                _safe_close(out.poster_rgb, out.background_rgba)
+                _safe_close(out.poster_rgb, out.clean_stage_rgb, out.hero_rgb)
                 gc.collect()
 
             variants.append(
@@ -329,6 +369,10 @@ async def create_poster_variants(
                     download_png_url=f"/api/outputs/{png_name}?download=1",
                     print_pdf_url=f"/api/outputs/{pdf_name}?download=1",
                     bg_id=bg_id,
+                    bg_url=f"/api/outputs/{bg_id}",
+                    archetype=archetype,
+                    variation_seed=v_seed,
+                    editor_layers=layers,
                 )
             )
 
@@ -340,6 +384,9 @@ async def create_poster_variants(
             cutout_id=cutout_id,
             cutout_url=cutout_url,
             logo_id=logo_id,
+            logo_url=logo_url,
+            secondary_logo_id=secondary_logo_id,
+            secondary_logo_url=secondary_logo_url,
             variants=variants,
         )
     except HTTPException:
@@ -347,7 +394,7 @@ async def create_poster_variants(
     except Exception as exc:
         return JSONResponse(status_code=500, content={"detail": str(exc)})
     finally:
-        _safe_close(subject_img, logo_img, pre_cutout_img)
+        _safe_close(subject_img, logo_img, secondary_logo_img, pre_cutout_img)
         gc.collect()
 
 
@@ -356,12 +403,15 @@ async def update_poster_preview(
     bg_id: str = Form(...),
     cutout_id: Optional[str] = Form(default=None),
     logo_id: Optional[str] = Form(default=None),
+    secondary_logo_id: Optional[str] = Form(default=None),
     profile_type: ProfileType = Form(default="personal"),
     plan_tier: PlanTier = Form(default="pro"),
-    festival_name: str = Form(default="Happy Sankranti"),
+    festival_name: str = Form(default=""),
     greeting_message: str = Form(default=""),
+    significance_text: str = Form(default=""),
     person_name: str = Form(default=""),
     designation: str = Form(default=""),
+    credentials: str = Form(default=""),
     business_name: str = Form(default=""),
     phone: str = Form(default=""),
     email: str = Form(default=""),
@@ -369,13 +419,16 @@ async def update_poster_preview(
     social_media: str = Form(default=""),
     family_members: str = Form(default=""),
     food_items: str = Form(default=""),
+    service_highlights: str = Form(default=""),
     style: WorkflowStyle = Form(default="traditional"),
     output_format: OutputFormat = Form(default="post_square"),
+    variation_seed: Optional[int] = Form(default=None),
 ):
-    """Applies live text, detail, or format edits instantly on the saved backdrop."""
+    """Re-composites updated details or aspect ratio instantly onto the cached artwork."""
     existing_bg: Optional[Image.Image] = None
     cutout_img: Optional[Image.Image] = None
     logo_img: Optional[Image.Image] = None
+    secondary_logo_img: Optional[Image.Image] = None
     out = None
     try:
         safe_bg = Path(bg_id).name
@@ -397,13 +450,21 @@ async def update_poster_preview(
                 with Image.open(lp) as raw_l:
                     logo_img = raw_l.convert("RGBA")
 
+        if secondary_logo_id:
+            lp2 = OUTPUTS_DIR / Path(secondary_logo_id).name
+            if lp2.exists():
+                with Image.open(lp2) as raw_l2:
+                    secondary_logo_img = raw_l2.convert("RGBA")
+
         spec = PosterSpec(
             profile_type=profile_type,
             plan_tier=plan_tier,
             festival_name=festival_name,
             greeting_message=greeting_message,
+            significance_text=significance_text,
             person_name=person_name,
             designation=designation,
+            credentials=credentials,
             business_name=business_name,
             phone=phone,
             email=email,
@@ -411,18 +472,23 @@ async def update_poster_preview(
             social_media=social_media,
             family_members=_split_list(family_members),
             food_items=_split_list(food_items),
+            service_highlights=_split_list(service_highlights),
             style=style,
             output_format=output_format,
             remove_background=False,
             use_remote_backdrop=False,
+            variation_seed=variation_seed,
         )
         out = build_festival_poster(
             spec=spec,
             subject_image=cutout_img,
             logo_image=logo_img,
+            secondary_logo_image=secondary_logo_img,
             existing_background=existing_bg,
         )
         tok = uuid.uuid4().hex[:8]
+        new_stage_id = f"stage_{style}_{tok}.png"
+        out.clean_stage_rgb.save(OUTPUTS_DIR / new_stage_id, format="PNG")
         stem = f"edited_{style}_{output_format}_{tok}"
         png_name, pdf_name = _save_poster_and_pdf(out.poster_rgb, stem, out.dpi)
         width, height = out.poster_rgb.size
@@ -438,7 +504,11 @@ async def update_poster_preview(
             poster_url=f"/api/outputs/{png_name}",
             download_png_url=f"/api/outputs/{png_name}?download=1",
             print_pdf_url=f"/api/outputs/{pdf_name}?download=1",
-            bg_id=safe_bg,
+            bg_id=new_stage_id,
+            bg_url=f"/api/outputs/{new_stage_id}",
+            archetype=out.blueprint.archetype,
+            variation_seed=out.blueprint.variation_seed,
+            editor_layers=out.editor_layers,
         )
     except HTTPException:
         raise
@@ -446,8 +516,8 @@ async def update_poster_preview(
         return JSONResponse(status_code=500, content={"detail": str(exc)})
     finally:
         if out is not None:
-            _safe_close(out.poster_rgb, out.background_rgba)
-        _safe_close(existing_bg, cutout_img, logo_img)
+            _safe_close(out.poster_rgb, out.clean_stage_rgb, out.hero_rgb)
+        _safe_close(existing_bg, cutout_img, logo_img, secondary_logo_img)
         gc.collect()
 
 
@@ -455,8 +525,8 @@ async def update_poster_preview(
 async def create_multi_format_pack(
     photo: Optional[UploadFile] = File(default=None),
     festival_id: str = Form(default="bathukamma"),
-    sender_name: str = Form(default="Akshara Reddy"),
-    sender_title: str = Form(default="FestivePoster Studio, Hyderabad"),
+    sender_name: str = Form(default=""),
+    sender_title: str = Form(default=""),
     remove_background: bool = Form(default=True),
 ):
     """Creates a 3-format layout pack (1:1 Campaign, 4:5 Editorial, 16:9 Heritage Banner)."""

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 
 
@@ -90,6 +90,10 @@ class PosterVariantItem(BaseModel):
     download_png_url: str
     print_pdf_url: str
     bg_id: str
+    bg_url: str
+    archetype: str
+    variation_seed: int
+    editor_layers: Dict[str, Any]
 
 
 class PosterCreateResponse(BaseModel):
@@ -100,4 +104,7 @@ class PosterCreateResponse(BaseModel):
     cutout_id: Optional[str] = None
     cutout_url: Optional[str] = None
     logo_id: Optional[str] = None
+    logo_url: Optional[str] = None
+    secondary_logo_id: Optional[str] = None
+    secondary_logo_url: Optional[str] = None
     variants: List[PosterVariantItem]

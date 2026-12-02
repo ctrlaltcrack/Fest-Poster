@@ -253,7 +253,7 @@ def create_festival_poster(
                 logo_image=logo_img,
                 existing_background=cached_bg,
             )
-            cached_bg = result.background_rgba
+            cached_bg = result.hero_rgb
 
             if output_path and len(styles_to_build) == 1 and len(formats_to_build) == 1:
                 out_png = Path(output_path)

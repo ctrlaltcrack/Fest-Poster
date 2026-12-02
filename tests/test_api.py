@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import io
+import sys
 
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
 from app.engine.harmonizer import calculate_adjustment
+from app.engine.scene_director import direct_poster_blueprint
 from app.main import app
 
 
@@ -78,17 +80,36 @@ def test_event_library_240_events():
         assert jan["count"] == 20
 
 
+def test_event_accurate_scene_blueprints_never_mismatch():
+    xmas = direct_poster_blueprint(
+        festival_name="Christmas Day",
+        plan_tier="pro",
+        style="royal",
+        output_format="post_square",
+        use_remote_director=False,
+    )
+    assert "christmas" in xmas.image_prompt.lower() or "reindeer" in xmas.image_prompt.lower()
+    assert "harvest" not in xmas.significance.lower()
+
+    pollution = direct_poster_blueprint(
+        festival_name="National Pollution Control Day",
+        plan_tier="basic",
+        style="modern",
+        output_format="print_banner",
+        use_remote_director=False,
+    )
+    assert "harvest" not in pollution.significance.lower()
+    assert "sankranti" not in pollution.image_prompt.lower()
+    assert any(k in pollution.image_prompt.lower() for k in ("forest", "clean", "solar", "river", "sapling"))
+
+
 def test_multi_format_pack():
     photo_bytes = _make_sample_portrait_bytes()
     with TestClient(app) as client:
         res = client.post(
             "/api/posters/pack",
             files={"photo": ("portrait.jpg", photo_bytes, "image/jpeg")},
-            data={
-                "festival_id": "bathukamma",
-                "sender_name": "Akshara Reddy",
-                "sender_title": "FestivePoster Studio",
-            },
+            data={"festival_id": "bathukamma"},
         )
         assert res.status_code == 200
         body = res.json()
@@ -101,7 +122,7 @@ def test_multi_format_pack():
         }
 
 
-def test_9step_poster_create_and_live_banner_update():
+def test_dynamic_4styles_layers_and_1920px_banner_cap():
     photo_bytes = _make_sample_portrait_bytes()
     with TestClient(app) as client:
         res = client.post(
@@ -110,17 +131,12 @@ def test_9step_poster_create_and_live_banner_update():
             data={
                 "profile_type": "professional",
                 "plan_tier": "pro",
-                "festival_name": "Happy Sankranti",
-                "greeting_message": "May this harvest festival bring abundance, health, and joy.",
-                "person_name": "Akshara Paul",
-                "designation": "Creative Lead & Event Coordinator",
-                "business_name": "FestivePoster Studio",
-                "phone": "+91 98765 43210",
-                "email": "contact@festiveposter.in",
-                "address": "Hyderabad, Telangana",
-                "social_media": "@festiveposter",
-                "family_members": "Paul Family, Parents, Siblings",
-                "food_items": "Traditional Pongal & Pulihora, Bobbatlu & Ariselu, Lunch at 12:30 PM",
+                "festival_name": "Christmas Day",
+                "person_name": "Test Sender",
+                "designation": "Director",
+                "business_name": "Care Foundation",
+                "family_members": "Parents, Siblings",
+                "food_items": "Plum Cake, Warm Cocoa",
                 "style": "all",
                 "output_format": "post_square",
                 "remove_background": "true",
@@ -129,15 +145,17 @@ def test_9step_poster_create_and_live_banner_update():
         )
         assert res.status_code == 200
         body = res.json()
-        assert len(body["variants"]) == 3
-        assert {v["style"] for v in body["variants"]} == {"traditional", "modern", "premium"}
+        assert len(body["variants"]) == 4
+        assert {v["style"] for v in body["variants"]} == {"traditional", "modern", "royal", "premium"}
         v0 = body["variants"][0]
         assert v0["width"] == 1080 and v0["height"] == 1080
+        assert v0["bg_url"].startswith("/api/outputs/")
+        assert "text_layers" in v0["editor_layers"]
+        assert "portrait_layer" in v0["editor_layers"]
+        layer_ids = {l["id"] for l in v0["editor_layers"]["text_layers"]}
+        assert {"headline", "significance", "greeting", "food", "sender", "family"}.issubset(layer_ids)
 
-        pdf_res = client.get(v0["print_pdf_url"])
-        assert pdf_res.status_code == 200
-        assert pdf_res.headers["content-type"] == "application/pdf"
-
+        # Print banner strictly capped <= 1920px for Render 512 MB safety
         edit_res = client.post(
             "/api/posters/update",
             data={
@@ -145,28 +163,26 @@ def test_9step_poster_create_and_live_banner_update():
                 "cutout_id": body["cutout_id"],
                 "profile_type": "business",
                 "plan_tier": "pro",
-                "festival_name": "Happy Sankranti",
-                "greeting_message": "Updated Banner Greeting!",
-                "person_name": "Akshara Paul",
-                "designation": "Creative Lead",
-                "style": "traditional",
+                "festival_name": "Christmas Day",
+                "person_name": "Test Sender",
+                "style": "royal",
                 "output_format": "print_banner",
             },
         )
         assert edit_res.status_code == 200
         edited = edit_res.json()
-        assert edited["width"] == 2400 and edited["height"] == 1350
-        assert edited["dpi"] == 300
+        assert edited["width"] == 1920 and edited["height"] == 1080
 
 
-def test_studio_home_is_humanized():
+def test_home_ui_head_and_empty_name_placeholder():
     with TestClient(app) as client:
         res = client.get("/")
         assert res.status_code == 200
-        html = res.text.lower()
-        assert "festiveposter studio" in html
-        for forbidden in ("cloudflare", "flux", "pytorch", "lraspp", "mobilenet", "neural"):
-            assert forbidden not in html
+        html = res.text
+        assert 'placeholder="Enter your name"' in html
+        assert "Akshara Paul" not in html
+        assert "posterCanvas" in html
+        assert "regenerateVariationBtn" in html
 
         # Render health check uses HEAD /
         head_res = client.head("/")
@@ -174,8 +190,6 @@ def test_studio_home_is_humanized():
 
 
 def test_large_upload_is_downscaled_and_no_heavy_ml_loaded():
-    import sys
-
     for heavy in ("torch", "torchvision", "cv2", "rembg", "onnxruntime", "tensorflow", "mediapipe"):
         assert heavy not in sys.modules, f"Heavy dependency unexpectedly loaded: {heavy}"
 

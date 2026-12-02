@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FestivePoster Studio — Festival Poster &amp; Print Banner Maker</title>
+  <title>FestivePoster Studio — Commercial Festival Poster &amp; Banner Designer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Montserrat:wght@700&family=Playfair+Display:ital,wght@0,700;1,600&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -12,7 +15,7 @@
       <span class="logo-badge">🪔</span>
       <div>
         <h1>FestivePoster Studio</h1>
-        <p>Create personalized Indian festival greeting posters &amp; 300-DPI print banners in minutes</p>
+        <p>Dynamic festival scene design, custom layouts &amp; interactive canvas studio</p>
       </div>
     </div>
     <div class="topbar-actions">
@@ -23,29 +26,30 @@
 
   <!-- 9-Step Poster & Banner Creation Flow -->
   <nav class="stepper" aria-label="9-Step Poster Workflow">
-    <span class="step-chip active">1. Profile</span>
+    <span class="step-chip active">1. Portfolio</span>
     <span class="step-chip active">2. Plan</span>
     <span class="step-chip active">3–4. Event Library</span>
-    <span class="step-chip active">5. Details &amp; Photo</span>
+    <span class="step-chip active">5. Photo &amp; Details</span>
     <span class="step-chip active">6. Style &amp; Format</span>
-    <span class="step-chip" id="chipGen">7. Design Posters</span>
-    <span class="step-chip" id="chipEdit">8. Edit / Preview</span>
-    <span class="step-chip" id="chipShare">9. Download / Share</span>
+    <span class="step-chip" id="chipGen">7. Create Posters</span>
+    <span class="step-chip" id="chipEdit">8. Canvas Editor</span>
+    <span class="step-chip" id="chipShare">9. Download</span>
   </nav>
 
   <main class="studio-grid">
     <!-- LEFT: Steps 1 to 6 -->
     <section class="panel controls-panel">
       <form id="posterForm">
-        <!-- STEP 1: CREATE PROFILE -->
+        <!-- STEP 1: CREATE PORTFOLIO -->
         <div class="step-block">
-          <h2>Step 1 · Create Profile</h2>
+          <h2>Step 1 · Create Portfolio (Selects Layout Archetype)</h2>
           <div class="choice-grid-4" id="profileChoices">
-            <button type="button" class="choice-card active" data-value="personal">👤<span>Personal</span></button>
+            <button type="button" class="choice-card active" data-value="personal">👤<span>Leader / Personal</span></button>
             <button type="button" class="choice-card" data-value="professional">🩺<span>Professional</span></button>
             <button type="button" class="choice-card" data-value="business">🏢<span>Business</span></button>
             <button type="button" class="choice-card" data-value="organization">🏛️<span>Organization</span></button>
           </div>
+          <p id="archetypeHint" class="archetype-hint">Archetype A: Top crest &amp; ribbons, sunburst cultural art, bold right headline &amp; bottom banner with waist-up portrait.</p>
           <input type="hidden" id="profileType" name="profile_type" value="personal" />
         </div>
 
@@ -55,55 +59,64 @@
           <div class="choice-grid-3" id="planChoices">
             <button type="button" class="choice-card" data-value="free">
               <strong>FREE</strong>
-              <small>Standard Res • Watermark</small>
+              <small>Clean Scene • Standard</small>
             </button>
             <button type="button" class="choice-card" data-value="basic">
               <strong>BASIC</strong>
-              <small>HD Export • Clean</small>
+              <small>Multi-Element • HD</small>
             </button>
             <button type="button" class="choice-card active" data-value="pro">
               <strong>PRO</strong>
-              <small>300-DPI Banner • A/B/C</small>
+              <small>Cinematic • Full Res</small>
             </button>
           </div>
           <input type="hidden" id="planTier" name="plan_tier" value="pro" />
         </div>
 
-        <!-- STEPS 3 & 4: EVENT LIBRARY (JAN -> DEC ~20/MONTH) -->
+        <!-- STEPS 3 & 4: EVENT LIBRARY (JAN -> DEC) -->
         <div class="step-block">
-          <h2>Steps 3 &amp; 4 · Event Library (Jan – Dec · 240 Events)</h2>
+          <h2>Steps 3 &amp; 4 · Event Library (Jan – Dec)</h2>
           <div class="month-pills" id="monthPills"></div>
           <div class="form-grid-2" style="margin-top:8px;">
-            <input type="text" id="eventSearch" placeholder="🔍 Search festivals (e.g., Sankranti, Diwali, Bathukamma)..." />
+            <input type="text" id="eventSearch" placeholder="🔍 Search events (Christmas, Sankranti, Diwali...)" />
             <select id="eventSelect"></select>
           </div>
           <div class="form-row" style="margin-top:8px;">
             <label for="festivalName">Selected Event Headline</label>
-            <input type="text" id="festivalName" name="festival_name" value="Happy Makara Sankranti" required />
+            <input type="text" id="festivalName" name="festival_name" value="" placeholder="Select an event or type a festival name" required />
             <input type="hidden" id="eventId" name="event_id" value="" />
           </div>
         </div>
 
-        <!-- STEP 5: SELECT DETAILS & UPLOAD PHOTO / LOGO -->
+        <!-- STEP 5: UPLOAD PHOTO & DETAILS -->
         <div class="step-block">
-          <h2>Step 5 · Upload Your Photo &amp; Select Details</h2>
-          <div class="upload-row">
+          <h2>Step 5 · Upload Photo &amp; Details</h2>
+          <div class="upload-row-3">
             <label class="dropzone" id="dropzone" for="photoInput">
               <input type="file" id="photoInput" accept="image/*" hidden />
               <img id="uploadPreview" class="upload-preview hidden" alt="User Portrait" />
               <div id="uploadPlaceholder" class="upload-placeholder">
                 <div class="upload-icon">📸</div>
-                <strong>Upload Your Portrait</strong>
-                <span>Auto Background Removal</span>
+                <strong>Your Portrait</strong>
+                <span>Waist-Up PNG / Photo</span>
               </div>
             </label>
             <label class="dropzone dropzone-sm" id="logoDropzone" for="logoInput">
               <input type="file" id="logoInput" accept="image/*" hidden />
-              <img id="logoPreview" class="upload-preview hidden" alt="Logo Preview" />
+              <img id="logoPreview" class="upload-preview hidden" alt="Primary Logo Preview" />
               <div id="logoPlaceholder" class="upload-placeholder">
                 <div class="upload-icon">🏷️</div>
-                <strong>Optional Logo</strong>
-                <span>PNG / JPG</span>
+                <strong>Primary Logo</strong>
+                <span>Crest / Brand</span>
+              </div>
+            </label>
+            <label class="dropzone dropzone-sm" id="secondaryLogoDropzone" for="secondaryLogoInput">
+              <input type="file" id="secondaryLogoInput" accept="image/*" hidden />
+              <img id="secondaryLogoPreview" class="upload-preview hidden" alt="Secondary Logo Preview" />
+              <div id="secondaryLogoPlaceholder" class="upload-placeholder">
+                <div class="upload-icon">🤝</div>
+                <strong>Partner Logo</strong>
+                <span>Optional 2nd Brand</span>
               </div>
             </label>
           </div>
@@ -112,85 +125,97 @@
             <button type="button" id="previewCutoutBtn" class="btn-secondary" disabled>✂️ Preview Cutout</button>
             <label class="toggle-check">
               <input type="checkbox" id="removeBgToggle" checked />
-              <span>Remove Photo Background Automatically</span>
+              <span>Soft Waist-Up Portrait Cutout</span>
             </label>
           </div>
 
           <div class="form-grid-2">
             <div class="form-row">
               <label for="personName">Name</label>
-              <input type="text" id="personName" name="person_name" value="Akshara Paul" placeholder="Your Full Name" />
+              <input type="text" id="personName" name="person_name" value="" placeholder="Enter your name" autocomplete="off" />
             </div>
             <div class="form-row">
               <label for="designation">Designation / Role</label>
-              <input type="text" id="designation" name="designation" value="Creative Lead &amp; Event Coordinator" placeholder="e.g., Founder, Doctor, Coordinator" />
+              <input type="text" id="designation" name="designation" value="" placeholder="e.g., Paediatrician, Leader, Director" />
             </div>
           </div>
 
           <div class="form-grid-2">
             <div class="form-row">
-              <label for="businessName">Business / Organization</label>
-              <input type="text" id="businessName" name="business_name" placeholder="Company / Clinic / Org Name" />
+              <label for="credentials">Credentials / Degrees / Sub-line</label>
+              <input type="text" id="credentials" name="credentials" value="" placeholder="e.g., MBBS, MD or Authorized Distributor" />
             </div>
+            <div class="form-row">
+              <label for="businessName">Organization / Business</label>
+              <input type="text" id="businessName" name="business_name" value="" placeholder="Company, Clinic, or Org Name" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label for="serviceHighlights">Service Pillars / Specialties (3–4 comma-separated items — Professional footer icons)</label>
+            <input type="text" id="serviceHighlights" name="service_highlights" value="" placeholder="e.g., Newborn Care, Paediatrics, Intensive Care, Health Advocacy" />
+          </div>
+
+          <div class="form-grid-2">
             <div class="form-row">
               <label for="phone">Phone</label>
-              <input type="text" id="phone" name="phone" placeholder="+91 98765 43210" />
+              <input type="text" id="phone" name="phone" value="" placeholder="+91 98765 43210" />
             </div>
-          </div>
-
-          <div class="form-grid-2">
             <div class="form-row">
               <label for="email">Email</label>
-              <input type="text" id="email" name="email" placeholder="contact@domain.com" />
+              <input type="text" id="email" name="email" value="" placeholder="contact@domain.com" />
             </div>
-            <div class="form-row">
-              <label for="socialMedia">Social Media Handle</label>
-              <input type="text" id="socialMedia" name="social_media" placeholder="@yourhandle" />
-            </div>
-          </div>
-
-          <div class="form-row">
-            <label for="address">Address / City</label>
-            <input type="text" id="address" name="address" placeholder="Hyderabad, Telangana" />
-          </div>
-
-          <div class="form-row">
-            <label for="greetingMessage">Greeting Message</label>
-            <textarea id="greetingMessage" name="greeting_message" rows="2">May this harvest festival bring abundance, health, and joy to your home.</textarea>
           </div>
 
           <div class="form-grid-2">
             <div class="form-row">
-              <label for="familyMembers">Family / Team Wishes (comma-separated)</label>
-              <input type="text" id="familyMembers" name="family_members" value="Paul Family, Parents, Siblings &amp; Relatives" placeholder="Family Members..." />
+              <label for="socialMedia">Social Media Handle</label>
+              <input type="text" id="socialMedia" name="social_media" value="" placeholder="@yourhandle" />
             </div>
             <div class="form-row">
-              <label for="foodItems">Festive Feast / Food Items (Optional — printed only if filled)</label>
-              <textarea id="foodItems" name="food_items" rows="2" placeholder="Traditional Pongal &amp; Pulihora, Bobbatlu &amp; Ariselu, Lunch at 12:30 PM"></textarea>
+              <label for="address">Address / City</label>
+              <input type="text" id="address" name="address" value="" placeholder="City, State" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label for="greetingMessage">Warm Greeting (Optional — auto-written for the selected event if empty)</label>
+            <textarea id="greetingMessage" name="greeting_message" rows="2" placeholder="Leave blank for an authentic festival-specific greeting &amp; day significance..."></textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="familyMembers">Family Members (comma-separated, optional)</label>
+              <input type="text" id="familyMembers" name="family_members" value="" placeholder="e.g., Parents, Siblings &amp; Family" />
+            </div>
+            <div class="form-row">
+              <label for="foodItems">Festive Food / Prasadam (optional — omitted when blank)</label>
+              <textarea id="foodItems" name="food_items" rows="2" placeholder="e.g., Pongal, Bobbatlu, Lunch at 12:30 PM"></textarea>
             </div>
           </div>
         </div>
 
-        <!-- STEP 6: CHOOSE STYLE & OUTPUT FORMAT -->
+        <!-- STEP 6: CHOOSE STYLE VARIANT & OUTPUT FORMAT -->
         <div class="step-block">
-          <h2>Step 6 · Choose Style &amp; Output Format (Post / Print Banner)</h2>
+          <h2>Step 6 · Style Variant &amp; Output Format</h2>
           <div class="form-grid-2">
             <div class="form-row">
-              <label for="styleSelect">Poster Style Variants (Step 7)</label>
+              <label for="styleSelect">6A · Poster Style Variant</label>
               <select id="styleSelect" name="style">
-                <option value="all" selected>Create All 3 (Poster A Traditional + B Modern + C Premium)</option>
-                <option value="traditional">Poster A — Traditional (Marigold &amp; Maroon)</option>
-                <option value="modern">Poster B — Modern (Ivory &amp; Emerald Editorial)</option>
-                <option value="premium">Poster C — Premium (Royal Palace Gold)</option>
+                <option value="traditional" selected>Traditional (Ornate Cultural Motifs)</option>
+                <option value="modern">Modern (Clean Contemporary Editorial)</option>
+                <option value="royal">Royal (Gold Filigree &amp; Jewel Tones)</option>
+                <option value="premium">Premium (Luxury Magazine Glassmorphism)</option>
+                <option value="all">Create All 4 Variants (Traditional + Modern + Royal + Premium)</option>
               </select>
             </div>
             <div class="form-row">
-              <label for="formatSelect">Output Format (Post or Print Banner)</label>
+              <label for="formatSelect">6B · Output Format &amp; Aspect Ratio</label>
               <select id="formatSelect" name="output_format">
                 <option value="post_square" selected>Social Media Post (1:1 — 1080×1080)</option>
-                <option value="print_banner">Print / Flex Banner (16:9 — 2400×1350 @ 300 DPI)</option>
-                <option value="editorial_card">Editorial Portrait Card (4:5 — 1080×1350)</option>
                 <option value="status_story">WhatsApp Status / Story (9:16 — 1080×1920)</option>
+                <option value="print_banner">Print / Flex Banner (16:9 — 1920×1080)</option>
+                <option value="editorial_card">Editorial Portrait Card (4:5 — 1080×1350)</option>
               </select>
             </div>
           </div>
@@ -203,54 +228,76 @@
       </form>
     </section>
 
-    <!-- RIGHT: Steps 7, 8 & 9 — Poster Variants, Edit/Preview, Download/Share -->
+    <!-- RIGHT: Steps 7, 8 & 9 — Dynamic Variants + Canva-Style Interactive Canvas Editor + Download -->
     <section class="panel preview-panel">
       <div class="preview-header">
-        <h2>Steps 7–9 · Poster Variants, Edit / Preview &amp; Print / Share</h2>
+        <h2>Steps 7–9 · Interactive Canvas Studio &amp; Export</h2>
         <div class="tabs" id="variantTabs">
-          <button type="button" class="tab active" data-tab="active">Active Preview</button>
+          <button type="button" class="tab active" data-tab="editor">Interactive Editor</button>
           <button type="button" class="tab" data-tab="cutout">Portrait Cutout</button>
         </div>
       </div>
 
-      <!-- Variant Switcher Strip (Poster A / Poster B / Poster C) -->
+      <!-- Multi-Variant Switcher Strip -->
       <div id="variantStrip" class="variant-strip hidden"></div>
 
+      <!-- Interactive Canvas Stage -->
       <div class="canvas-stage" id="canvasStage">
         <div id="emptyState" class="empty-state">
           <div class="sparkle">🪔</div>
-          <h3>Ready to Design Your Festival Poster &amp; Banner</h3>
-          <p>Choose your profile, pick any of the <strong>240 Jan–Dec events</strong>, upload your photo, and click <strong>Create Festival Posters</strong> to design Poster A (Traditional), Poster B (Modern), and Poster C (Premium).</p>
+          <h3>Dynamic Festival Poster &amp; Banner Studio</h3>
+          <p>Select any event from the Jan–Dec library, upload your portrait or organization logo, and click <strong>Create Festival Posters</strong>. Every click directs a fresh, event-authentic scene and layout that you can drag, resize, and recolor live on the canvas.</p>
         </div>
         <div id="loader" class="loader hidden">
           <div class="spinner"></div>
-          <p id="loaderText">Designing your festival backdrops and preparing your portrait...</p>
+          <p id="loaderText">Directing a unique festival scene, layout &amp; greeting...</p>
         </div>
-        <img id="posterResultImg" class="result-img hidden" alt="Designed Festival Poster" />
+        <canvas id="posterCanvas" class="poster-canvas hidden"></canvas>
         <img id="cutoutResultImg" class="result-img checker-bg hidden" alt="Portrait Cutout" />
       </div>
 
-      <!-- STEP 8: INSTANT LIVE EDIT BAR -->
-      <div id="editBar" class="edit-bar hidden">
-        <div class="edit-bar-title">✏️ Step 8 · Instant Live Edit &amp; Re-Format (Updates Immediately)</div>
-        <div class="edit-controls">
-          <select id="quickFormatSwitch">
-            <option value="post_square">Social Post (1:1)</option>
-            <option value="print_banner">Print Banner (16:9 · 300 DPI)</option>
-            <option value="editorial_card">Editorial Card (4:5)</option>
-            <option value="status_story">WhatsApp Status (9:16)</option>
-          </select>
-          <button type="button" id="applyEditBtn" class="btn-secondary">⚡ Apply Edits Live</button>
+      <!-- STEP 8: CANVA-STYLE LAYER INSPECTOR & REGENERATE VARIATION -->
+      <div id="canvasEditorBar" class="edit-bar hidden">
+        <div class="edit-bar-header">
+          <span class="edit-bar-title">✏️ Step 8 · Canva-Style Canvas Editor (Click, Drag &amp; Corner-Resize Any Layer)</span>
+          <button type="button" id="regenerateVariationBtn" class="btn-variation">🎲 Regenerate New Variation</button>
+        </div>
+
+        <!-- Quick Layer Selector Pills -->
+        <div id="layerPills" class="layer-pills"></div>
+
+        <!-- Active Selected Layer Controls -->
+        <div id="layerInspector" class="layer-inspector hidden">
+          <div class="inspector-row" id="textEditorWrap">
+            <label for="layerTextInput">Selected Text</label>
+            <textarea id="layerTextInput" rows="2"></textarea>
+          </div>
+          <div class="inspector-controls">
+            <div class="ctrl-group">
+              <label for="layerSizeSlider">Size: <strong id="layerSizeVal">40</strong></label>
+              <input type="range" id="layerSizeSlider" min="14" max="900" value="40" />
+            </div>
+            <div class="ctrl-group" id="colorPickerWrap">
+              <label for="layerColorPicker">Color</label>
+              <input type="color" id="layerColorPicker" value="#ffffff" />
+            </div>
+            <div class="ctrl-group" id="pillOpacityWrap">
+              <label for="cardOpacitySlider">Pill Fill: <strong id="cardOpacityVal">100%</strong></label>
+              <input type="range" id="cardOpacitySlider" min="0" max="100" value="100" />
+            </div>
+            <button type="button" id="resetLayerBtn" class="btn-secondary">↺ Reset Layout</button>
+          </div>
         </div>
       </div>
 
-      <!-- STEP 9: DOWNLOAD / PRINT / SHARE BAR -->
+      <!-- STEP 9: FULL-RESOLUTION DOWNLOAD & SHARE BAR -->
       <div id="metaBar" class="meta-bar hidden">
         <div id="metaInfo" class="meta-info"></div>
         <div class="share-actions">
-          <a id="downloadPngLink" class="btn-gold" download>⬇ Download PNG (Post)</a>
-          <a id="downloadPdfLink" class="btn-print" download>🖨️ Print-Ready PDF (Banner)</a>
-          <button type="button" id="shareBtn" class="btn-outline">📤 Share / Copy Caption</button>
+          <button type="button" id="downloadCanvasPngBtn" class="btn-gold">⬇ Download PNG</button>
+          <button type="button" id="downloadCanvasJpgBtn" class="btn-secondary">⬇ Download JPG</button>
+          <a id="downloadPdfLink" class="btn-print" download>🖨️ Print PDF</a>
+          <button type="button" id="shareBtn" class="btn-outline">📤 Copy Caption</button>
         </div>
       </div>
     </section>
