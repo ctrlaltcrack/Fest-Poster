@@ -1,19 +1,20 @@
 from __future__ import annotations
 
 import base64
+import gc
 import io
 import uuid
 from pathlib import Path
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
-from PIL import Image, UnidentifiedImageError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.data.event_catalog import find_event_by_id, get_events_by_month, load_event_library
 from app.data.festivals import DEFAULT_GREETINGS, FESTIVALS, get_festival
 from app.engine.compositor import PosterRequestOptions, render_poster
-from app.engine.cutout import cutout_processor
+from app.engine.cutout import MAX_PORTRAIT_DIM, cutout_processor
 from app.engine.poster_builder import (
     OutputFormat,
     PlanTier,
@@ -61,18 +62,33 @@ VARIANT_LABELS = {
 }
 
 
+def _safe_close(*images: Optional[Image.Image]) -> None:
+    for img in images:
+        if img is not None:
+            try:
+                img.close()
+            except Exception:
+                pass
+
+
 async def _read_upload_image(upload: UploadFile) -> Image.Image:
     data = await upload.read()
     if not data:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Image exceeds 15 MB limit.")
+    buf = io.BytesIO(data)
+    del data
     try:
-        img = Image.open(io.BytesIO(data))
-        img.load()
+        with Image.open(buf) as raw:
+            transposed = ImageOps.exif_transpose(raw)
+            img = transposed.copy() if transposed is raw else transposed
+            img.thumbnail(MAX_PORTRAIT_DIM, Image.Resampling.LANCZOS)
         return img
     except (UnidentifiedImageError, OSError) as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image file: {exc}") from exc
+    finally:
+        buf.close()
 
 
 def _split_list(raw: str) -> List[str]:
@@ -97,8 +113,6 @@ def _save_poster_and_pdf(img_rgb: Image.Image, stem: str, dpi: int) -> tuple[str
 
 @router.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    if not cutout_processor.is_ready():
-        cutout_processor.initialize()
     return HealthResponse(
         status="ok",
         app="FestivePoster Studio",
@@ -147,24 +161,40 @@ def get_festival_greetings(festival_id: str) -> GreetingsResponse:
 
 
 @router.post("/cutout", response_model=CutoutResponse)
-async def extract_portrait_cutout(photo: UploadFile = File(...)) -> CutoutResponse:
-    """Removes the photo background and returns a clean transparent portrait PNG."""
-    source_img = await _read_upload_image(photo)
-    result = cutout_processor.extract_subject(source_img)
+async def extract_portrait_cutout(photo: UploadFile = File(...)):
+    """Prepares a downscaled transparent portrait PNG cleanly within low-RAM limits."""
+    source_img: Optional[Image.Image] = None
+    result = None
+    try:
+        source_img = await _read_upload_image(photo)
+        result = cutout_processor.extract_subject(source_img)
 
-    filename = f"cutout_{uuid.uuid4().hex[:10]}.png"
-    result.cropped_portrait.save(OUTPUTS_DIR / filename, format="PNG")
+        filename = f"cutout_{uuid.uuid4().hex[:10]}.png"
+        result.cropped_portrait.save(OUTPUTS_DIR / filename, format="PNG")
+        width, height = result.cropped_portrait.size
 
-    buf = io.BytesIO()
-    result.cropped_portrait.save(buf, format="PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        buf = io.BytesIO()
+        try:
+            result.cropped_portrait.save(buf, format="PNG")
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        finally:
+            buf.close()
 
-    return CutoutResponse(
-        width=result.cropped_portrait.width,
-        height=result.cropped_portrait.height,
-        cutout_url=f"/api/outputs/{filename}",
-        cutout_base64=f"data:image/png;base64,{b64}",
-    )
+        return CutoutResponse(
+            width=width,
+            height=height,
+            cutout_url=f"/api/outputs/{filename}",
+            cutout_base64=f"data:image/png;base64,{b64}",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+    finally:
+        if result is not None:
+            _safe_close(result.cutout_rgba, result.mask, result.cropped_portrait)
+        _safe_close(source_img)
+        gc.collect()
 
 
 @router.post("/posters/create", response_model=PosterCreateResponse)
@@ -189,110 +219,136 @@ async def create_poster_variants(
     output_format: OutputFormat = Form(default="post_square"),
     remove_background: bool = Form(default=True),
     use_remote_backdrop: bool = Form(default=True),
-) -> PosterCreateResponse:
+):
     """
     Creates Poster A (Traditional), Poster B (Modern), and/or Poster C (Premium)
     ready for social media posting or 300-DPI banner printing (PNG + Print PDF).
     """
-    subject_img = await _read_upload_image(photo) if photo is not None and photo.filename else None
-    logo_img = await _read_upload_image(logo) if logo is not None and logo.filename else None
-
-    visual_theme = ""
-    resolved_festival = festival_name.strip() or "Festive Greetings"
-    if event_id.strip():
-        evt = find_event_by_id(event_id.strip())
-        if evt:
-            visual_theme = evt.get("visual_theme", "")
-            if not festival_name.strip():
-                resolved_festival = f"Happy {evt.get('short_name', 'Festival')}"
-
-    cutout_id: Optional[str] = None
-    cutout_url: Optional[str] = None
+    subject_img: Optional[Image.Image] = None
+    logo_img: Optional[Image.Image] = None
     pre_cutout_img: Optional[Image.Image] = None
+    try:
+        subject_img = await _read_upload_image(photo) if photo is not None and photo.filename else None
+        logo_img = await _read_upload_image(logo) if logo is not None and logo.filename else None
 
-    if subject_img is not None:
-        token = uuid.uuid4().hex[:10]
-        if remove_background:
-            res = cutout_processor.extract_subject(subject_img)
-            pre_cutout_img = res.cropped_portrait
-        else:
-            pre_cutout_img = subject_img.convert("RGBA")
-        cutout_id = f"cutout_{token}.png"
-        pre_cutout_img.save(OUTPUTS_DIR / cutout_id, format="PNG")
-        cutout_url = f"/api/outputs/{cutout_id}"
+        visual_theme = ""
+        resolved_festival = festival_name.strip() or "Festive Greetings"
+        if event_id.strip():
+            evt = find_event_by_id(event_id.strip())
+            if evt:
+                visual_theme = evt.get("visual_theme", "")
+                if not festival_name.strip():
+                    resolved_festival = f"Happy {evt.get('short_name', 'Festival')}"
 
-    logo_id: Optional[str] = None
-    if logo_img is not None:
-        logo_id = f"logo_{uuid.uuid4().hex[:10]}.png"
-        logo_img.convert("RGBA").save(OUTPUTS_DIR / logo_id, format="PNG")
+        cutout_id: Optional[str] = None
+        cutout_url: Optional[str] = None
 
-    styles_to_run: List[WorkflowStyle] = (
-        ["traditional", "modern", "premium"] if style == "all" else [style]
-    )
-    family_list = _split_list(family_members)
-    food_list = _split_list(food_items)
+        if subject_img is not None:
+            token = uuid.uuid4().hex[:10]
+            if remove_background:
+                res = cutout_processor.extract_subject(subject_img)
+                pre_cutout_img = res.cropped_portrait
+                _safe_close(res.cutout_rgba, res.mask)
+            else:
+                pre_cutout_img = subject_img.convert("RGBA")
+            cutout_id = f"cutout_{token}.png"
+            pre_cutout_img.save(OUTPUTS_DIR / cutout_id, format="PNG")
+            cutout_url = f"/api/outputs/{cutout_id}"
+            _safe_close(subject_img)
+            subject_img = None
 
-    variants: List[PosterVariantItem] = []
-    for st in styles_to_run:
-        spec = PosterSpec(
-            profile_type=profile_type,
-            plan_tier=plan_tier,
-            event_id=event_id,
-            festival_name=resolved_festival,
-            visual_theme=visual_theme,
-            greeting_message=greeting_message,
-            person_name=person_name,
-            designation=designation,
-            business_name=business_name,
-            phone=phone,
-            email=email,
-            address=address,
-            social_media=social_media,
-            family_members=family_list,
-            food_items=food_list,
-            style=st,
-            output_format=output_format,
-            remove_background=False,
-            use_remote_backdrop=use_remote_backdrop,
+        logo_id: Optional[str] = None
+        if logo_img is not None:
+            logo_id = f"logo_{uuid.uuid4().hex[:10]}.png"
+            logo_rgba = logo_img.convert("RGBA")
+            logo_rgba.save(OUTPUTS_DIR / logo_id, format="PNG")
+            _safe_close(logo_img)
+            logo_img = logo_rgba
+
+        styles_to_run: List[WorkflowStyle] = (
+            ["traditional", "modern", "premium"] if style == "all" else [style]
         )
-        out = build_festival_poster(
-            spec=spec,
-            subject_image=pre_cutout_img,
-            logo_image=logo_img,
-        )
-        tok = uuid.uuid4().hex[:8]
-        bg_id = f"bg_{st}_{tok}.png"
-        out.background_rgba.convert("RGB").save(OUTPUTS_DIR / bg_id, format="PNG")
+        family_list = _split_list(family_members)
+        food_list = _split_list(food_items)
 
-        stem = f"poster_{st}_{output_format}_{tok}"
-        png_name, pdf_name = _save_poster_and_pdf(out.poster_rgb, stem, out.dpi)
-
-        variants.append(
-            PosterVariantItem(
-                variant_label=VARIANT_LABELS[st],
+        variants: List[PosterVariantItem] = []
+        for st in styles_to_run:
+            spec = PosterSpec(
+                profile_type=profile_type,
+                plan_tier=plan_tier,
+                event_id=event_id,
+                festival_name=resolved_festival,
+                visual_theme=visual_theme,
+                greeting_message=greeting_message,
+                person_name=person_name,
+                designation=designation,
+                business_name=business_name,
+                phone=phone,
+                email=email,
+                address=address,
+                social_media=social_media,
+                family_members=family_list,
+                food_items=food_list,
                 style=st,
                 output_format=output_format,
-                width=out.poster_rgb.width,
-                height=out.poster_rgb.height,
-                dpi=out.dpi,
-                filename=png_name,
-                poster_url=f"/api/outputs/{png_name}",
-                download_png_url=f"/api/outputs/{png_name}?download=1",
-                print_pdf_url=f"/api/outputs/{pdf_name}?download=1",
-                bg_id=bg_id,
+                remove_background=False,
+                use_remote_backdrop=use_remote_backdrop,
             )
-        )
+            out = build_festival_poster(
+                spec=spec,
+                subject_image=pre_cutout_img,
+                logo_image=logo_img,
+            )
+            try:
+                tok = uuid.uuid4().hex[:8]
+                bg_id = f"bg_{st}_{tok}.png"
+                bg_rgb = out.background_rgba.convert("RGB")
+                try:
+                    bg_rgb.save(OUTPUTS_DIR / bg_id, format="PNG")
+                finally:
+                    bg_rgb.close()
 
-    return PosterCreateResponse(
-        profile_type=profile_type,
-        plan_tier=plan_tier,
-        festival_name=resolved_festival,
-        output_format=output_format,
-        cutout_id=cutout_id,
-        cutout_url=cutout_url,
-        logo_id=logo_id,
-        variants=variants,
-    )
+                stem = f"poster_{st}_{output_format}_{tok}"
+                png_name, pdf_name = _save_poster_and_pdf(out.poster_rgb, stem, out.dpi)
+                width, height = out.poster_rgb.size
+                dpi_val = out.dpi
+            finally:
+                _safe_close(out.poster_rgb, out.background_rgba)
+                gc.collect()
+
+            variants.append(
+                PosterVariantItem(
+                    variant_label=VARIANT_LABELS[st],
+                    style=st,
+                    output_format=output_format,
+                    width=width,
+                    height=height,
+                    dpi=dpi_val,
+                    filename=png_name,
+                    poster_url=f"/api/outputs/{png_name}",
+                    download_png_url=f"/api/outputs/{png_name}?download=1",
+                    print_pdf_url=f"/api/outputs/{pdf_name}?download=1",
+                    bg_id=bg_id,
+                )
+            )
+
+        return PosterCreateResponse(
+            profile_type=profile_type,
+            plan_tier=plan_tier,
+            festival_name=resolved_festival,
+            output_format=output_format,
+            cutout_id=cutout_id,
+            cutout_url=cutout_url,
+            logo_id=logo_id,
+            variants=variants,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+    finally:
+        _safe_close(subject_img, logo_img, pre_cutout_img)
+        gc.collect()
 
 
 @router.post("/posters/update", response_model=PosterVariantItem)
@@ -315,68 +371,84 @@ async def update_poster_preview(
     food_items: str = Form(default=""),
     style: WorkflowStyle = Form(default="traditional"),
     output_format: OutputFormat = Form(default="post_square"),
-) -> PosterVariantItem:
+):
     """Applies live text, detail, or format edits instantly on the saved backdrop."""
-    safe_bg = Path(bg_id).name
-    bg_path = OUTPUTS_DIR / safe_bg
-    if not bg_path.exists():
-        raise HTTPException(status_code=404, detail="Saved backdrop not found.")
-    existing_bg = Image.open(bg_path).convert("RGBA")
-
+    existing_bg: Optional[Image.Image] = None
     cutout_img: Optional[Image.Image] = None
-    if cutout_id:
-        cp = OUTPUTS_DIR / Path(cutout_id).name
-        if cp.exists():
-            cutout_img = Image.open(cp).convert("RGBA")
-
     logo_img: Optional[Image.Image] = None
-    if logo_id:
-        lp = OUTPUTS_DIR / Path(logo_id).name
-        if lp.exists():
-            logo_img = Image.open(lp).convert("RGBA")
+    out = None
+    try:
+        safe_bg = Path(bg_id).name
+        bg_path = OUTPUTS_DIR / safe_bg
+        if not bg_path.exists():
+            raise HTTPException(status_code=404, detail="Saved backdrop not found.")
+        with Image.open(bg_path) as raw_bg:
+            existing_bg = raw_bg.convert("RGBA")
 
-    spec = PosterSpec(
-        profile_type=profile_type,
-        plan_tier=plan_tier,
-        festival_name=festival_name,
-        greeting_message=greeting_message,
-        person_name=person_name,
-        designation=designation,
-        business_name=business_name,
-        phone=phone,
-        email=email,
-        address=address,
-        social_media=social_media,
-        family_members=_split_list(family_members),
-        food_items=_split_list(food_items),
-        style=style,
-        output_format=output_format,
-        remove_background=False,
-        use_remote_backdrop=False,
-    )
-    out = build_festival_poster(
-        spec=spec,
-        subject_image=cutout_img,
-        logo_image=logo_img,
-        existing_background=existing_bg,
-    )
-    tok = uuid.uuid4().hex[:8]
-    stem = f"edited_{style}_{output_format}_{tok}"
-    png_name, pdf_name = _save_poster_and_pdf(out.poster_rgb, stem, out.dpi)
+        if cutout_id:
+            cp = OUTPUTS_DIR / Path(cutout_id).name
+            if cp.exists():
+                with Image.open(cp) as raw_c:
+                    cutout_img = raw_c.convert("RGBA")
 
-    return PosterVariantItem(
-        variant_label=VARIANT_LABELS[style],
-        style=style,
-        output_format=output_format,
-        width=out.poster_rgb.width,
-        height=out.poster_rgb.height,
-        dpi=out.dpi,
-        filename=png_name,
-        poster_url=f"/api/outputs/{png_name}",
-        download_png_url=f"/api/outputs/{png_name}?download=1",
-        print_pdf_url=f"/api/outputs/{pdf_name}?download=1",
-        bg_id=safe_bg,
-    )
+        if logo_id:
+            lp = OUTPUTS_DIR / Path(logo_id).name
+            if lp.exists():
+                with Image.open(lp) as raw_l:
+                    logo_img = raw_l.convert("RGBA")
+
+        spec = PosterSpec(
+            profile_type=profile_type,
+            plan_tier=plan_tier,
+            festival_name=festival_name,
+            greeting_message=greeting_message,
+            person_name=person_name,
+            designation=designation,
+            business_name=business_name,
+            phone=phone,
+            email=email,
+            address=address,
+            social_media=social_media,
+            family_members=_split_list(family_members),
+            food_items=_split_list(food_items),
+            style=style,
+            output_format=output_format,
+            remove_background=False,
+            use_remote_backdrop=False,
+        )
+        out = build_festival_poster(
+            spec=spec,
+            subject_image=cutout_img,
+            logo_image=logo_img,
+            existing_background=existing_bg,
+        )
+        tok = uuid.uuid4().hex[:8]
+        stem = f"edited_{style}_{output_format}_{tok}"
+        png_name, pdf_name = _save_poster_and_pdf(out.poster_rgb, stem, out.dpi)
+        width, height = out.poster_rgb.size
+
+        return PosterVariantItem(
+            variant_label=VARIANT_LABELS[style],
+            style=style,
+            output_format=output_format,
+            width=width,
+            height=height,
+            dpi=out.dpi,
+            filename=png_name,
+            poster_url=f"/api/outputs/{png_name}",
+            download_png_url=f"/api/outputs/{png_name}?download=1",
+            print_pdf_url=f"/api/outputs/{pdf_name}?download=1",
+            bg_id=safe_bg,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+    finally:
+        if out is not None:
+            _safe_close(out.poster_rgb, out.background_rgba)
+        _safe_close(existing_bg, cutout_img, logo_img)
+        gc.collect()
 
 
 @router.post("/posters/pack", response_model=PosterPackResponse)
@@ -386,46 +458,62 @@ async def create_multi_format_pack(
     sender_name: str = Form(default="Akshara Reddy"),
     sender_title: str = Form(default="FestivePoster Studio, Hyderabad"),
     remove_background: bool = Form(default=True),
-) -> PosterPackResponse:
+):
     """Creates a 3-format layout pack (1:1 Campaign, 4:5 Editorial, 16:9 Heritage Banner)."""
-    subject_img = await _read_upload_image(photo) if photo is not None and photo.filename else None
-    festival = get_festival(festival_id)
-    pack_specs: list[tuple[StyleChoice, RatioChoice]] = [
-        ("campaign_square", "1:1"),
-        ("editorial_portrait", "4:5"),
-        ("heritage_banner", "16:9"),
-    ]
-    posters: list[PosterGenerateResponse] = []
-    for st, ratio in pack_specs:
-        opts = PosterRequestOptions(
-            festival_id=festival.id,
-            style=st,
-            aspect_ratio=ratio,
-            sender_name=sender_name,
-            sender_title=sender_title,
-            remove_background=remove_background,
-        )
-        rendered = render_poster(subject_img, opts)
-        token = uuid.uuid4().hex[:8]
-        fname = f"pack_{festival.id}_{st}_{token}.jpg"
-        rendered.poster_rgb.save(OUTPUTS_DIR / fname, format="JPEG", quality=95)
-        posters.append(
-            PosterGenerateResponse(
-                filename=fname,
-                poster_url=f"/api/outputs/{fname}",
-                download_url=f"/api/outputs/{fname}?download=1",
-                width=rendered.poster_rgb.width,
-                height=rendered.poster_rgb.height,
+    subject_img: Optional[Image.Image] = None
+    try:
+        subject_img = await _read_upload_image(photo) if photo is not None and photo.filename else None
+        festival = get_festival(festival_id)
+        pack_specs: list[tuple[StyleChoice, RatioChoice]] = [
+            ("campaign_square", "1:1"),
+            ("editorial_portrait", "4:5"),
+            ("heritage_banner", "16:9"),
+        ]
+        posters: list[PosterGenerateResponse] = []
+        for st, ratio in pack_specs:
+            opts = PosterRequestOptions(
                 festival_id=festival.id,
                 style=st,
                 aspect_ratio=ratio,
-                portrait_mode="cutout",
-                resolved_title=rendered.resolved_title,
-                resolved_subtitle=rendered.resolved_subtitle,
-                resolved_greeting=rendered.resolved_greeting,
+                sender_name=sender_name,
+                sender_title=sender_title,
+                remove_background=remove_background,
             )
-        )
-    return PosterPackResponse(festival_id=festival.id, festival_name=festival.name, posters=posters)
+            rendered = render_poster(subject_img, opts)
+            try:
+                token = uuid.uuid4().hex[:8]
+                fname = f"pack_{festival.id}_{st}_{token}.jpg"
+                rendered.poster_rgb.save(OUTPUTS_DIR / fname, format="JPEG", quality=92)
+                width, height = rendered.poster_rgb.size
+                posters.append(
+                    PosterGenerateResponse(
+                        filename=fname,
+                        poster_url=f"/api/outputs/{fname}",
+                        download_url=f"/api/outputs/{fname}?download=1",
+                        width=width,
+                        height=height,
+                        festival_id=festival.id,
+                        style=st,
+                        aspect_ratio=ratio,
+                        portrait_mode="cutout",
+                        resolved_title=rendered.resolved_title,
+                        resolved_subtitle=rendered.resolved_subtitle,
+                        resolved_greeting=rendered.resolved_greeting,
+                    )
+                )
+            finally:
+                if rendered.cutout is not None:
+                    _safe_close(rendered.cutout.cutout_rgba, rendered.cutout.mask, rendered.cutout.cropped_portrait)
+                _safe_close(rendered.poster_rgb)
+                gc.collect()
+        return PosterPackResponse(festival_id=festival.id, festival_name=festival.name, posters=posters)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+    finally:
+        _safe_close(subject_img)
+        gc.collect()
 
 
 @router.post("/generate-poster/image")
@@ -441,29 +529,43 @@ async def stream_poster_image(
     sender_title: str = Form(default=""),
     custom_message: str = Form(default=""),
     remove_background: bool = Form(default=True),
-) -> StreamingResponse:
-    subject_img = await _read_upload_image(photo) if photo is not None and photo.filename else None
-    options = PosterRequestOptions(
-        festival_id=festival_id,
-        language=language,
-        tone=tone,
-        style=style,
-        aspect_ratio=aspect_ratio,
-        portrait_mode=portrait_mode,
-        sender_name=sender_name,
-        sender_title=sender_title,
-        custom_message=custom_message,
-        remove_background=remove_background,
-    )
-    rendered = render_poster(subject_img, options)
-    buf = io.BytesIO()
-    rendered.poster_rgb.save(buf, format="JPEG", quality=95)
-    buf.seek(0)
-    return StreamingResponse(
-        buf,
-        media_type="image/jpeg",
-        headers={"Content-Disposition": f'inline; filename="festive_poster_{festival_id}.jpg"'},
-    )
+):
+    subject_img: Optional[Image.Image] = None
+    rendered = None
+    try:
+        subject_img = await _read_upload_image(photo) if photo is not None and photo.filename else None
+        options = PosterRequestOptions(
+            festival_id=festival_id,
+            language=language,
+            tone=tone,
+            style=style,
+            aspect_ratio=aspect_ratio,
+            portrait_mode=portrait_mode,
+            sender_name=sender_name,
+            sender_title=sender_title,
+            custom_message=custom_message,
+            remove_background=remove_background,
+        )
+        rendered = render_poster(subject_img, options)
+        buf = io.BytesIO()
+        rendered.poster_rgb.save(buf, format="JPEG", quality=92)
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="image/jpeg",
+            headers={"Content-Disposition": f'inline; filename="festive_poster_{festival_id}.jpg"'},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        return JSONResponse(status_code=500, content={"detail": str(exc)})
+    finally:
+        if rendered is not None:
+            if rendered.cutout is not None:
+                _safe_close(rendered.cutout.cutout_rgba, rendered.cutout.mask, rendered.cutout.cropped_portrait)
+            _safe_close(rendered.poster_rgb)
+        _safe_close(subject_img)
+        gc.collect()
 
 
 @router.get("/outputs/{filename}")

@@ -167,3 +167,28 @@ def test_studio_home_is_humanized():
         assert "festiveposter studio" in html
         for forbidden in ("cloudflare", "flux", "pytorch", "lraspp", "mobilenet", "neural"):
             assert forbidden not in html
+
+        # Render health check uses HEAD /
+        head_res = client.head("/")
+        assert head_res.status_code == 200
+
+
+def test_large_upload_is_downscaled_and_no_heavy_ml_loaded():
+    import sys
+
+    for heavy in ("torch", "torchvision", "cv2", "rembg", "onnxruntime", "tensorflow", "mediapipe"):
+        assert heavy not in sys.modules, f"Heavy dependency unexpectedly loaded: {heavy}"
+
+    big = Image.new("RGB", (2400, 1800), (220, 210, 200))
+    buf = io.BytesIO()
+    big.save(buf, format="JPEG", quality=80)
+    big.close()
+
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/cutout",
+            files={"photo": ("huge.jpg", buf.getvalue(), "image/jpeg")},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["width"] <= 1024 and body["height"] <= 1024

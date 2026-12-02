@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import logging
 from dataclasses import dataclass, field
 from typing import List, Literal, Optional, Tuple
@@ -12,7 +13,7 @@ from app.engine.backdrop_service import (
     create_local_backdrop,
     render_festive_backdrop,
 )
-from app.engine.cutout import CutoutResult, cutout_processor
+from app.engine.cutout import CutoutResult, cutout_processor, normalize_and_downscale
 from app.engine.harmonizer import harmonize_portrait
 
 logger = logging.getLogger(__name__)
@@ -250,14 +251,18 @@ def build_festival_poster(
     cutout_res: Optional[CutoutResult] = None
     portrait_rgba: Optional[Image.Image] = None
     if subject_image is not None:
+        safe_subject = normalize_and_downscale(subject_image)
         if spec.remove_background:
-            cutout_res = cutout_processor.extract_subject(subject_image)
-            portrait_rgba = cutout_res.cropped_portrait
+            cutout_res = cutout_processor.extract_subject(safe_subject)
+            portrait_src = cutout_res.cropped_portrait
         else:
-            portrait_rgba = subject_image.convert("RGBA")
+            portrait_src = safe_subject.convert("RGBA")
+        safe_subject.close()
 
         mood = (255, 198, 92) if spec.style != "modern" else (245, 240, 225)
-        portrait_rgba = harmonize_portrait(portrait_rgba, mood, warmth_boost=0.55)
+        portrait_rgba = harmonize_portrait(portrait_src, mood, warmth_boost=0.55)
+        if cutout_res is None:
+            portrait_src.close()
 
     is_modern = spec.style == "modern"
     is_premium = spec.style == "premium"
@@ -445,8 +450,14 @@ def build_festival_poster(
     if spec.plan_tier == "free":
         _apply_free_watermark(poster)
 
+    final_rgb = poster.convert("RGB")
+    poster.close()
+    if portrait_rgba is not None:
+        portrait_rgba.close()
+    gc.collect()
+
     return PosterBuildResult(
-        poster_rgb=poster.convert("RGB"),
+        poster_rgb=final_rgb,
         background_rgba=raw_bg,
         cutout=cutout_res,
         dpi=dpi,

@@ -49,6 +49,34 @@ let studioState = {
   activeIdx: 0,
 };
 
+/**
+ * Safely reads response text before JSON parsing so empty or non-JSON
+ * error responses always surface a clear status and message.
+ */
+async function fetchJsonSafe(url, options) {
+  const response = await fetch(url, options);
+  const rawText = await response.text();
+
+  if (!rawText || !rawText.trim()) {
+    throw new Error(`HTTP ${response.status}: Server returned an empty response.`);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    const snippet = rawText.trim().slice(0, 220);
+    throw new Error(`HTTP ${response.status}: ${snippet}`);
+  }
+
+  if (!response.ok) {
+    const detail = (data && (data.detail || data.message)) || rawText.trim().slice(0, 220);
+    throw new Error(`HTTP ${response.status}: ${detail}`);
+  }
+
+  return data;
+}
+
 function bindChoiceCards(containerId, hiddenInputId) {
   const container = document.getElementById(containerId);
   const input = document.getElementById(hiddenInputId);
@@ -80,8 +108,7 @@ async function init() {
   });
 
   try {
-    const res = await fetch("/api/health");
-    const h = await res.json();
+    const h = await fetchJsonSafe("/api/health");
     studioStatus.textContent = `Studio Online · ${h.total_events} Events Ready`;
   } catch {
     studioStatus.textContent = "Studio Offline";
@@ -96,8 +123,7 @@ async function loadEvents() {
   if (eventSearch.value.trim()) params.set("search", eventSearch.value.trim());
 
   try {
-    const res = await fetch(`/api/event-library?${params.toString()}`);
-    const data = await res.json();
+    const data = await fetchJsonSafe(`/api/event-library?${params.toString()}`);
     allEventsCache = data.events || [];
     eventSelect.innerHTML = "";
     allEventsCache.forEach((ev) => {
@@ -237,9 +263,7 @@ previewCutoutBtn.addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("photo", selectedPhoto);
   try {
-    const res = await fetch("/api/cutout", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Could not prepare cutout");
+    const data = await fetchJsonSafe("/api/cutout", { method: "POST", body: fd });
     cutoutResultImg.src = data.cutout_base64;
     loader.classList.add("hidden");
     setTab("cutout");
@@ -272,9 +296,7 @@ posterForm.addEventListener("submit", async (e) => {
   if (selectedLogo) fd.append("logo", selectedLogo);
 
   try {
-    const res = await fetch("/api/posters/create", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Could not create posters");
+    const data = await fetchJsonSafe("/api/posters/create", { method: "POST", body: fd });
 
     studioState.cutout_id = data.cutout_id;
     studioState.cutout_url = data.cutout_url;
@@ -312,9 +334,7 @@ applyEditBtn.addEventListener("click", async () => {
   if (studioState.logo_id) fd.set("logo_id", studioState.logo_id);
 
   try {
-    const res = await fetch("/api/posters/update", { method: "POST", body: fd });
-    const updated = await res.json();
-    if (!res.ok) throw new Error(updated.detail || "Could not update preview");
+    const updated = await fetchJsonSafe("/api/posters/update", { method: "POST", body: fd });
     studioState.variants[studioState.activeIdx] = updated;
     rebuildVariantStrip();
     renderActiveVariant(studioState.activeIdx);

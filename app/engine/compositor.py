@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import math
 import textwrap
 from dataclasses import dataclass
@@ -10,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from app.data.festivals import FestivalItem, get_festival, get_greeting_text
-from app.engine.cutout import CutoutResult, cutout_processor
+from app.engine.cutout import CutoutResult, cutout_processor, normalize_and_downscale
 from app.engine.harmonizer import harmonize_portrait
 from app.engine.style_engines import (
     render_campaign_square,
@@ -460,12 +461,14 @@ def render_poster(
 
     cutout_res: Optional[CutoutResult] = None
     processed_portrait: Optional[Image.Image] = None
+    safe_subject: Optional[Image.Image] = None
     if subject_image is not None:
+        safe_subject = normalize_and_downscale(subject_image)
         if options.remove_background:
-            cutout_res = cutout_processor.extract_subject(subject_image)
-            portrait_src = cutout_res.cropped_portrait if options.portrait_mode == "cutout" else subject_image.convert("RGBA")
+            cutout_res = cutout_processor.extract_subject(safe_subject)
+            portrait_src = cutout_res.cropped_portrait if options.portrait_mode == "cutout" else safe_subject.convert("RGBA")
         else:
-            portrait_src = subject_image.convert("RGBA")
+            portrait_src = safe_subject.convert("RGBA")
 
         processed_portrait = harmonize_portrait(
             portrait_src,
@@ -474,7 +477,7 @@ def render_poster(
         )
 
     cutout_for_styles = cutout_res.cropped_portrait if cutout_res is not None else (
-        subject_image.convert("RGBA") if subject_image is not None else None
+        safe_subject.convert("RGBA") if safe_subject is not None else None
     )
     if options.style == "campaign_square":
         img_rgb = render_campaign_square(
@@ -653,8 +656,16 @@ def render_poster(
 
     _draw_footer_ribbon(canvas, resolved_greeting, options.sender_name, festival)
 
+    final_rgb = canvas.convert("RGB")
+    canvas.close()
+    if safe_subject is not None:
+        safe_subject.close()
+    if processed_portrait is not None:
+        processed_portrait.close()
+    gc.collect()
+
     return PosterRenderOutput(
-        poster_rgb=canvas.convert("RGB"),
+        poster_rgb=final_rgb,
         cutout=cutout_res,
         resolved_title=resolved_title,
         resolved_subtitle=resolved_subtitle,
