@@ -6,7 +6,7 @@
   <title>FestivePoster Studio — Commercial Festival Poster &amp; Banner Designer</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Montserrat:wght@700&family=Playfair+Display:ital,wght@0,700;1,600&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Cinzel+Decorative:wght@700&family=Great+Vibes&family=Pacifico&family=Playfair+Display:ital,wght@0,700;1,600&family=Poppins:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -202,11 +202,12 @@
             <div class="form-row">
               <label for="styleSelect">6A · Poster Style Variant</label>
               <select id="styleSelect" name="style">
-                <option value="traditional" selected>Traditional (Ornate Cultural Motifs)</option>
-                <option value="modern">Modern (Clean Contemporary Editorial)</option>
-                <option value="royal">Royal (Gold Filigree &amp; Jewel Tones)</option>
-                <option value="premium">Premium (Luxury Magazine Glassmorphism)</option>
-                <option value="all">Create All 4 Variants (Traditional + Modern + Royal + Premium)</option>
+                <option value="surprise" selected>✨ Surprise Me — Unlimited Style DNA Mix</option>
+                <option value="traditional">Traditional (Tanjore / Pichwai / Marigold Heritage)</option>
+                <option value="modern">Modern (Clean Editorial / Botanical / Bauhaus)</option>
+                <option value="royal">Royal (Antique Gold / Arch Filigree / Jewel Tones)</option>
+                <option value="premium">Premium (Midnight Velvet &amp; Champagne Luxe)</option>
+                <option value="all">Create All 4 Variants (4 Completely Unique Style DNAs)</option>
               </select>
             </div>
             <div class="form-row">
@@ -259,8 +260,8 @@
       <!-- STEP 8: CANVA-STYLE LAYER INSPECTOR & REGENERATE VARIATION -->
       <div id="canvasEditorBar" class="edit-bar hidden">
         <div class="edit-bar-header">
-          <span class="edit-bar-title">✏️ Step 8 · Canva-Style Canvas Editor (Click, Drag &amp; Corner-Resize Any Layer)</span>
-          <button type="button" id="regenerateVariationBtn" class="btn-variation">🎲 Regenerate New Variation</button>
+          <span class="edit-bar-title">✏️ Step 8 · Canva-Style Canvas Editor (Drag, Resize, Edit Text &amp; Swap Fonts)</span>
+          <button type="button" id="regenerateVariationBtn" class="btn-variation">🎲 Generate Fresh Style Variation</button>
         </div>
 
         <!-- Quick Layer Selector Pills -->
@@ -276,6 +277,19 @@
             <div class="ctrl-group">
               <label for="layerSizeSlider">Size: <strong id="layerSizeVal">40</strong></label>
               <input type="range" id="layerSizeSlider" min="14" max="900" value="40" />
+            </div>
+            <div class="ctrl-group" id="fontPickerWrap">
+              <label for="layerFontSelect">Font</label>
+              <select id="layerFontSelect" style="width:auto;padding:5px 8px;font-size:0.78rem;">
+                <option value="serif_bold">Playfair Serif Bold</option>
+                <option value="serif_italic">Playfair Editorial Italic</option>
+                <option value="cinzel_bold">Cinzel Royal Engraved</option>
+                <option value="script">Great Vibes Calligraphy</option>
+                <option value="brush_script">Pacifico Brush Script</option>
+                <option value="impact_bold">Anton Campaign Impact</option>
+                <option value="display_bold">Poppins Bold Display</option>
+                <option value="sans_reg">Poppins Clean Sans</option>
+              </select>
             </div>
             <div class="ctrl-group" id="colorPickerWrap">
               <label for="layerColorPicker">Color</label>

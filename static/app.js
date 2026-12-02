@@ -16,6 +16,19 @@ const logoInput = document.getElementById("logoInput");
 const logoPreview = document.getElementById("logoPreview");
 const logoPlaceholder = document.getElementById("logoPlaceholder");
 
+const secondaryLogoInput = document.getElementById("secondaryLogoInput");
+const secondaryLogoPreview = document.getElementById("secondaryLogoPreview");
+const secondaryLogoPlaceholder = document.getElementById("secondaryLogoPlaceholder");
+const archetypeHint = document.getElementById("archetypeHint");
+const pillOpacityWrap = document.getElementById("pillOpacityWrap");
+
+const ARCHETYPE_HINTS = {
+  personal: "Archetype A (Leader / Personal): Top crest & silk ribbons, sunburst cultural art, stacked headline & scalloped bottom banner with waist-up portrait.",
+  organization: "Archetype A (Organization / Leader): Top crest & silk ribbons, sunburst cultural art, stacked headline & scalloped bottom banner.",
+  professional: "Archetype B (Professional / Specialist): Warm ivory editorial canvas, top-left quote & 3 pillar icons, waist-up portrait with Identity Pill Card, and 4-column service footer.",
+  business: "Archetype C (Business / Brand): Warm parchment framed by marigold & mango-leaf toran, hanging brass lamps, calligraphy headline & dual-logo corporate lockup footer.",
+};
+
 const previewCutoutBtn = document.getElementById("previewCutoutBtn");
 const removeBgToggle = document.getElementById("removeBgToggle");
 const posterForm = document.getElementById("posterForm");
@@ -39,6 +52,8 @@ const layerSizeSlider = document.getElementById("layerSizeSlider");
 const layerSizeVal = document.getElementById("layerSizeVal");
 const colorPickerWrap = document.getElementById("colorPickerWrap");
 const layerColorPicker = document.getElementById("layerColorPicker");
+const fontPickerWrap = document.getElementById("fontPickerWrap");
+const layerFontSelect = document.getElementById("layerFontSelect");
 const cardOpacitySlider = document.getElementById("cardOpacitySlider");
 const cardOpacityVal = document.getElementById("cardOpacityVal");
 const resetLayerBtn = document.getElementById("resetLayerBtn");
@@ -52,6 +67,7 @@ const shareBtn = document.getElementById("shareBtn");
 
 let selectedPhoto = null;
 let selectedLogo = null;
+let selectedSecondaryLogo = null;
 let selectedMonth = 1;
 let allEventsCache = [];
 
@@ -60,6 +76,8 @@ let studioState = {
   cutout_url: null,
   logo_id: null,
   logo_url: null,
+  secondary_logo_id: null,
+  secondary_logo_url: null,
   variants: [],
   activeIdx: 0,
 };
@@ -71,10 +89,11 @@ let canvasState = {
   bgImg: null,
   portraitImg: null,
   logoImg: null,
-  cardBox: null,
-  cardOpacity: 0.80,
+  secondaryLogoImg: null,
+  identityPill: null,
+  cardOpacity: 1.0,
   palette: {},
-  layers: [],        // unified draggable/resizable layers: portrait, logo, text items
+  layers: [],        // unified draggable/resizable layers: portrait, logos, text items
   initialLayers: [], // snapshot for Reset Layout
   selectedId: null,
   dragging: false,
@@ -126,7 +145,7 @@ function loadImageAsync(url) {
   });
 }
 
-function bindChoiceCards(containerId, hiddenInputId) {
+function bindChoiceCards(containerId, hiddenInputId, onChange = null) {
   const container = document.getElementById(containerId);
   const input = document.getElementById(hiddenInputId);
   container.querySelectorAll(".choice-card").forEach((btn) => {
@@ -134,12 +153,17 @@ function bindChoiceCards(containerId, hiddenInputId) {
       container.querySelectorAll(".choice-card").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       input.value = btn.dataset.value;
+      if (onChange) onChange(btn.dataset.value);
     });
   });
 }
 
 async function init() {
-  bindChoiceCards("profileChoices", "profileType");
+  bindChoiceCards("profileChoices", "profileType", (val) => {
+    if (archetypeHint && ARCHETYPE_HINTS[val]) {
+      archetypeHint.textContent = ARCHETYPE_HINTS[val];
+    }
+  });
   bindChoiceCards("planChoices", "planTier");
 
   MONTHS.forEach((label, idx) => {
@@ -236,6 +260,21 @@ logoInput.addEventListener("change", (e) => {
   reader.readAsDataURL(f);
 });
 
+if (secondaryLogoInput) {
+  secondaryLogoInput.addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    selectedSecondaryLogo = f;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      secondaryLogoPreview.src = ev.target.result;
+      secondaryLogoPreview.classList.remove("hidden");
+      secondaryLogoPlaceholder.classList.add("hidden");
+    };
+    reader.readAsDataURL(f);
+  });
+}
+
 function setTab(tabName) {
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   if (tabName === "editor" && canvasState.bgImg) {
@@ -304,19 +343,54 @@ function wrapCanvasLines(c, text, maxW) {
   return lines;
 }
 
+function buildCanvasFont(layer) {
+  const sz = Math.max(12, Math.round(layer.fontSize || 28));
+  const variant = layer.fontVariant || (layer.serif ? "serif_bold" : layer.bold ? "sans_bold" : "sans_reg");
+  switch (variant) {
+    case "impact_bold":
+      return `400 ${sz}px "Anton", "Poppins", Impact, sans-serif`;
+    case "cinzel_bold":
+      return `700 ${sz}px "Cinzel Decorative", "Playfair Display", Georgia, serif`;
+    case "display_bold":
+      return `700 ${sz}px "Poppins", "Segoe UI", Arial, sans-serif`;
+    case "serif_bold":
+      return `700 ${sz}px "Playfair Display", Georgia, "Times New Roman", serif`;
+    case "serif_italic":
+      return `italic 600 ${sz}px "Playfair Display", Georgia, "Times New Roman", serif`;
+    case "script":
+      return `400 ${sz}px "Great Vibes", "Playfair Display", Georgia, cursive`;
+    case "brush_script":
+      return `400 ${sz}px "Pacifico", "Great Vibes", Georgia, cursive`;
+    case "sans_bold":
+      return `700 ${sz}px "Poppins", "Segoe UI", Arial, sans-serif`;
+    default:
+      return `400 ${sz}px "Poppins", "Segoe UI", Arial, sans-serif`;
+  }
+}
+
 function measureLayerBounds(layer) {
   if (layer.type === "image") {
     return { x: layer.x, y: layer.y, w: layer.w, h: layer.h };
   }
-  const family = layer.serif ? 'Georgia, "Times New Roman", serif' : '"Segoe UI", Arial, sans-serif';
-  ctx.font = `${layer.bold ? "700 " : "400 "}${layer.fontSize}px ${family}`;
-  const lines = wrapCanvasLines(ctx, layer.text, layer.maxWidth || 500);
-  const lineH = Math.round(layer.fontSize * 1.3);
-  const maxLineW = lines.reduce((acc, l) => Math.max(acc, ctx.measureText(l).width), 80);
+  ctx.font = buildCanvasFont(layer);
+  const maxW = layer.maxWidth || 500;
+  let lines = wrapCanvasLines(ctx, layer.text, maxW);
+  if (layer.maxLines && lines.length > layer.maxLines) {
+    lines = lines.slice(0, layer.maxLines);
+  }
+  const lineH = Math.round(layer.fontSize * 1.24);
+  const maxLineW = lines.reduce((acc, l) => Math.max(acc, ctx.measureText(l).width), 60);
+  const boxW = Math.min(maxW, Math.ceil(maxLineW) + 12);
+  let bx = layer.x;
+  if (layer.align === "center") {
+    bx = Math.round(layer.x + (maxW - boxW) / 2);
+  } else if (layer.align === "right") {
+    bx = Math.round(layer.x + maxW - boxW);
+  }
   return {
-    x: layer.x,
+    x: bx,
     y: layer.y,
-    w: Math.min(layer.maxWidth || 500, Math.ceil(maxLineW) + 12),
+    w: boxW,
     h: Math.max(lineH, lines.length * lineH),
     lines,
     lineH,
@@ -340,74 +414,100 @@ function drawCoverImage(c, img, targetW, targetH) {
 }
 
 function renderCanvas(includeSelection = true) {
-  const { width, height, bgImg, cardBox, palette, cardOpacity, layers, selectedId } = canvasState;
+  const { width, height, bgImg, identityPill, palette, cardOpacity, layers, selectedId } = canvasState;
   posterCanvas.width = width;
   posterCanvas.height = height;
 
   ctx.clearRect(0, 0, width, height);
 
-  // 1. Draw AI-generated scenic backdrop at exact aspect ratio
+  // 1. Draw the clean decorated commercial archetype stage (parchment, toran, sunburst, banners)
   if (bgImg) {
     drawCoverImage(ctx, bgImg, width, height);
   } else {
-    ctx.fillStyle = "#160d2e";
+    ctx.fillStyle = "#FFF8EC";
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 2. Draw frosted/ornate card panel if opacity > 0
-  if (cardBox && cardOpacity > 0.01) {
+  // 2. Draw portrait cutout layer first so Archetype B's Identity Pill cleanly overlaps lower torso
+  const portraitLayers = layers.filter((l) => l.type === "image" && l.id === "portrait");
+  const logoLayers = layers.filter((l) => l.type === "image" && l.id !== "portrait");
+  const textLayers = layers.filter((l) => l.type === "text");
+
+  for (const layer of portraitLayers) {
+    if (!layer.img) continue;
     ctx.save();
-    drawRoundedRect(ctx, cardBox.x, cardBox.y, cardBox.w, cardBox.h, Math.max(20, Math.min(width, height) * 0.025));
-    ctx.fillStyle = hexToRgba(palette.card_bg_hex || "#1B0B14", cardOpacity);
+    ctx.shadowColor = "rgba(15, 10, 18, 0.34)";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetX = 4;
+    ctx.shadowOffsetY = 6;
+    ctx.drawImage(layer.img, layer.x, layer.y, layer.w, layer.h);
+    ctx.restore();
+  }
+
+  // 3. Draw Archetype B Professional Identity Pill Card (overlaps lower torso, behind Name/Degrees)
+  if (identityPill && cardOpacity > 0.01) {
+    ctx.save();
+    ctx.shadowColor = "rgba(10, 20, 18, 0.28)";
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetX = 4;
+    ctx.shadowOffsetY = 6;
+    drawRoundedRect(ctx, identityPill.x, identityPill.y, identityPill.w, identityPill.h, 20);
+    ctx.fillStyle = hexToRgba(identityPill.fill || palette.primary || "#0E4D3A", cardOpacity);
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = palette.border_hex || "#FFD166";
+    ctx.shadowColor = "transparent";
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = identityPill.border || palette.accent_gold || "#C69738";
     ctx.stroke();
     ctx.restore();
   }
 
-  // 3. Draw image layers first (portrait & logo), then text layers on top
-  const ordered = [
-    ...layers.filter((l) => l.type === "image"),
-    ...layers.filter((l) => l.type === "text"),
-  ];
-
-  for (const layer of ordered) {
-    if (layer.type === "image" && layer.img) {
-      ctx.save();
-      if (layer.id === "portrait") {
-        ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
-        ctx.shadowBlur = 22;
-        ctx.shadowOffsetX = 4;
-        ctx.shadowOffsetY = 6;
-        ctx.drawImage(layer.img, layer.x, layer.y, layer.w, layer.h);
-      } else if (layer.id === "logo") {
-        drawRoundedRect(ctx, layer.x, layer.y, layer.w, layer.h, 16);
-        ctx.fillStyle = "rgba(255, 252, 245, 0.92)";
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = palette.border_hex || "#FFD166";
-        ctx.stroke();
-        const pad = 10;
-        ctx.drawImage(layer.img, layer.x + pad, layer.y + pad, Math.max(8, layer.w - pad * 2), Math.max(8, layer.h - pad * 2));
-      }
-      ctx.restore();
-    } else if (layer.type === "text" && layer.text && layer.text.trim()) {
-      const m = measureLayerBounds(layer);
-      const family = layer.serif ? 'Georgia, "Times New Roman", serif' : '"Segoe UI", Arial, sans-serif';
-      ctx.save();
-      ctx.font = `${layer.bold ? "700 " : "400 "}${layer.fontSize}px ${family}`;
-      ctx.fillStyle = layer.color || "#FFFFFF";
-      ctx.textBaseline = "top";
-      ctx.shadowColor = "rgba(0, 0, 0, 0.25)";
-      ctx.shadowBlur = 4;
-      let cy = layer.y;
-      for (const line of m.lines) {
-        ctx.fillText(line, layer.x, cy);
-        cy += m.lineH;
-      }
-      ctx.restore();
+  // 4. Draw Primary & Secondary Brand Logos
+  for (const layer of logoLayers) {
+    if (!layer.img) continue;
+    ctx.save();
+    if (layer.framed) {
+      drawRoundedRect(ctx, layer.x, layer.y, layer.w, layer.h, 14);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = palette.accent_gold || "#D4A53A";
+      ctx.stroke();
+      const pad = 10;
+      ctx.drawImage(layer.img, layer.x + pad, layer.y + pad, Math.max(8, layer.w - pad * 2), Math.max(8, layer.h - pad * 2));
+    } else {
+      ctx.drawImage(layer.img, layer.x, layer.y, layer.w, layer.h);
     }
+    ctx.restore();
+  }
+
+  // 5. Draw all editable text layers with exact fontVariant & alignment
+  for (const layer of textLayers) {
+    if (!layer.text || !layer.text.trim()) continue;
+    const m = measureLayerBounds(layer);
+    const maxW = layer.maxWidth || 500;
+    ctx.save();
+    ctx.font = buildCanvasFont(layer);
+    ctx.fillStyle = layer.color || "#2A1508";
+    ctx.textBaseline = "top";
+    if (layer.shadow) {
+      ctx.shadowColor = "rgba(30, 15, 5, 0.20)";
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetX = 2;
+      ctx.shadowOffsetY = 2;
+    }
+    let cy = layer.y;
+    for (const line of m.lines) {
+      const lw = ctx.measureText(line).width;
+      let tx = layer.x;
+      if (layer.align === "center") {
+        tx = layer.x + (maxW - lw) / 2;
+      } else if (layer.align === "right") {
+        tx = layer.x + maxW - lw;
+      }
+      ctx.fillText(line, tx, cy);
+      cy += m.lineH;
+    }
+    ctx.restore();
   }
 
   // 4. Draw Canva-style selection box & bottom-right resize handle
@@ -471,15 +571,21 @@ function selectLayer(id) {
   if (layer.type === "text") {
     textEditorWrap.classList.remove("hidden");
     colorPickerWrap.classList.remove("hidden");
+    if (fontPickerWrap) fontPickerWrap.classList.remove("hidden");
     layerTextInput.value = layer.text;
     layerSizeSlider.min = 14;
     layerSizeSlider.max = 120;
     layerSizeSlider.value = Math.round(layer.fontSize);
     layerSizeVal.textContent = `${Math.round(layer.fontSize)}px`;
     layerColorPicker.value = layer.color || "#ffffff";
+    if (layerFontSelect) {
+      const normalized = layer.fontVariant === "sans_bold" ? "display_bold" : (layer.fontVariant || "sans_reg");
+      layerFontSelect.value = [...layerFontSelect.options].some((o) => o.value === normalized) ? normalized : "serif_bold";
+    }
   } else {
     textEditorWrap.classList.add("hidden");
     colorPickerWrap.classList.add("hidden");
+    if (fontPickerWrap) fontPickerWrap.classList.add("hidden");
     layerSizeSlider.min = 80;
     layerSizeSlider.max = Math.round(canvasState.width * 0.95);
     layerSizeSlider.value = Math.round(layer.w);
@@ -615,6 +721,16 @@ layerColorPicker.addEventListener("input", () => {
   }
 });
 
+if (layerFontSelect) {
+  layerFontSelect.addEventListener("change", () => {
+    const layer = canvasState.layers.find((l) => l.id === canvasState.selectedId);
+    if (layer && layer.type === "text") {
+      layer.fontVariant = layerFontSelect.value;
+      renderCanvas(true);
+    }
+  });
+}
+
 cardOpacitySlider.addEventListener("input", () => {
   const pct = Number(cardOpacitySlider.value);
   canvasState.cardOpacity = pct / 100;
@@ -624,10 +740,9 @@ cardOpacitySlider.addEventListener("input", () => {
 
 resetLayerBtn.addEventListener("click", () => {
   canvasState.layers = canvasState.initialLayers.map((l) => ({ ...l }));
-  const alpha = Number(canvasState.palette.card_alpha || 205);
-  canvasState.cardOpacity = Math.round((alpha / 255) * 100) / 100;
-  cardOpacitySlider.value = Math.round(canvasState.cardOpacity * 100);
-  cardOpacityVal.textContent = `${cardOpacitySlider.value}%`;
+  canvasState.cardOpacity = 1.0;
+  cardOpacitySlider.value = 100;
+  cardOpacityVal.textContent = "100%";
   selectLayer(canvasState.layers[0]?.id || null);
 });
 
@@ -644,23 +759,31 @@ async function loadVariantIntoEditor(idx) {
   });
 
   const meta = v.editor_layers || {};
-  const [bgImg, portraitImg, logoImg] = await Promise.all([
+  const [bgImg, portraitImg, logoImg, secondaryLogoImg] = await Promise.all([
     loadImageAsync(v.bg_url),
     loadImageAsync(studioState.cutout_url),
     loadImageAsync(studioState.logo_url),
+    loadImageAsync(studioState.secondary_logo_url),
   ]);
+
+  if (document.fonts && document.fonts.ready) {
+    try { await document.fonts.ready; } catch { /* ignore */ }
+  }
 
   canvasState.width = meta.width || v.width || 1080;
   canvasState.height = meta.height || v.height || 1080;
   canvasState.bgImg = bgImg;
   canvasState.portraitImg = portraitImg;
   canvasState.logoImg = logoImg;
-  canvasState.cardBox = meta.card_box || null;
+  canvasState.secondaryLogoImg = secondaryLogoImg;
+  canvasState.identityPill = meta.identity_pill || null;
   canvasState.palette = meta.palette || {};
-  const alphaVal = Number(canvasState.palette.card_alpha || 205);
-  canvasState.cardOpacity = Math.round((alphaVal / 255) * 100) / 100;
-  cardOpacitySlider.value = Math.round(canvasState.cardOpacity * 100);
-  cardOpacityVal.textContent = `${cardOpacitySlider.value}%`;
+  canvasState.cardOpacity = 1.0;
+  cardOpacitySlider.value = 100;
+  cardOpacityVal.textContent = "100%";
+  if (pillOpacityWrap) {
+    pillOpacityWrap.classList.toggle("hidden", !canvasState.identityPill);
+  }
 
   const layers = [];
   if (portraitImg && meta.portrait_layer) {
@@ -679,12 +802,26 @@ async function loadVariantIntoEditor(idx) {
     layers.push({
       id: "logo",
       type: "image",
-      label: "Organization Logo",
+      label: "Primary Logo",
       img: logoImg,
       x: meta.logo_layer.x,
       y: meta.logo_layer.y,
       w: meta.logo_layer.w,
       h: meta.logo_layer.h,
+      framed: Boolean(meta.logo_layer.framed),
+    });
+  }
+  if (secondaryLogoImg && meta.secondary_logo_layer) {
+    layers.push({
+      id: "secondary_logo",
+      type: "image",
+      label: "Partner Logo",
+      img: secondaryLogoImg,
+      x: meta.secondary_logo_layer.x,
+      y: meta.secondary_logo_layer.y,
+      w: meta.secondary_logo_layer.w,
+      h: meta.secondary_logo_layer.h,
+      framed: Boolean(meta.secondary_logo_layer.framed),
     });
   }
   for (const tl of meta.text_layers || []) {
@@ -698,8 +835,10 @@ async function loadVariantIntoEditor(idx) {
       maxWidth: tl.maxWidth,
       fontSize: tl.fontSize,
       color: tl.color,
-      bold: Boolean(tl.bold),
-      serif: Boolean(tl.serif),
+      fontVariant: tl.fontVariant || (tl.serif ? "serif_bold" : tl.bold ? "sans_bold" : "sans_reg"),
+      align: tl.align || "left",
+      maxLines: tl.maxLines || 6,
+      shadow: Boolean(tl.shadow),
     });
   }
 
@@ -714,7 +853,11 @@ async function loadVariantIntoEditor(idx) {
 
   canvasEditorBar.classList.remove("hidden");
   metaBar.classList.remove("hidden");
-  metaInfo.textContent = `${v.variant_label} · Layout: ${v.archetype} · ${v.width}×${v.height}px (${v.dpi} DPI)`;
+  const dna = meta.style_dna || {};
+  const dnaBadge = dna.art_medium_label
+    ? `${dna.art_medium_label} · ${dna.color_harmony_label} · ${dna.layout_pattern}`
+    : v.archetype;
+  metaInfo.textContent = `${v.variant_label} · ${dnaBadge} · ${v.width}×${v.height}px (${v.dpi} DPI)`;
   downloadPdfLink.href = v.print_pdf_url;
 
   document.getElementById("chipGen").classList.add("active");
@@ -781,6 +924,7 @@ async function runPosterGeneration(customSeed = null) {
   }
   if (selectedPhoto) fd.append("photo", selectedPhoto);
   if (selectedLogo) fd.append("logo", selectedLogo);
+  if (selectedSecondaryLogo) fd.append("secondary_logo", selectedSecondaryLogo);
 
   try {
     const data = await fetchJsonSafe("/api/posters/create", { method: "POST", body: fd });
@@ -788,6 +932,8 @@ async function runPosterGeneration(customSeed = null) {
     studioState.cutout_url = data.cutout_url;
     studioState.logo_id = data.logo_id;
     studioState.logo_url = data.logo_url;
+    studioState.secondary_logo_id = data.secondary_logo_id;
+    studioState.secondary_logo_url = data.secondary_logo_url;
     studioState.variants = data.variants || [];
     studioState.activeIdx = 0;
 
@@ -840,11 +986,15 @@ downloadCanvasPngBtn.addEventListener("click", () => exportCanvas("image/png", "
 downloadCanvasJpgBtn.addEventListener("click", () => exportCanvas("image/jpeg", "jpg"));
 
 shareBtn.addEventListener("click", async () => {
+  const pre = canvasState.layers.find((l) => l.id === "headline_prefix")?.text || "";
   const hl = canvasState.layers.find((l) => l.id === "headline")?.text || festivalNameInput.value;
   const sig = canvasState.layers.find((l) => l.id === "significance")?.text || "";
-  const gr = canvasState.layers.find((l) => l.id === "greeting")?.text || "";
-  const snd = canvasState.layers.find((l) => l.id === "sender")?.text || "";
-  const caption = [hl, sig, gr, snd ? `— ${snd}` : ""].filter(Boolean).join("\n\n");
+  const gr = canvasState.layers.find((l) => l.id === "greeting" || l.id === "top_quote")?.text || "";
+  const snd = canvasState.layers.find((l) => l.id === "sender_name" || l.id === "sender")?.text || "";
+  const role = canvasState.layers.find((l) => l.id === "sender_role")?.text || "";
+  const fullHl = [pre, hl].filter(Boolean).join(" ").trim();
+  const fullSnd = [snd, role].filter(Boolean).join(" — ").trim();
+  const caption = [fullHl, sig, gr, fullSnd ? `— ${fullSnd}` : ""].filter(Boolean).join("\n\n");
   try {
     await navigator.clipboard.writeText(caption);
     shareBtn.textContent = "✅ Caption Copied!";

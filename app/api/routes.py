@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import gc
 import io
-import random
+import secrets
 import uuid
 from pathlib import Path
 from typing import List, Literal, Optional
@@ -61,6 +61,7 @@ VARIANT_LABELS = {
     "modern": "Poster B — Modern",
     "royal": "Poster C — Royal",
     "premium": "Poster D — Premium",
+    "surprise": "Unlimited Style DNA Mix",
 }
 
 
@@ -221,7 +222,7 @@ async def create_poster_variants(
     family_members: str = Form(default=""),
     food_items: str = Form(default=""),
     service_highlights: str = Form(default=""),
-    style: Literal["traditional", "modern", "royal", "premium", "all"] = Form(default="traditional"),
+    style: Literal["traditional", "modern", "royal", "premium", "surprise", "all"] = Form(default="surprise"),
     output_format: OutputFormat = Form(default="post_square"),
     remove_background: bool = Form(default=True),
     use_remote_backdrop: bool = Form(default=True),
@@ -302,11 +303,11 @@ async def create_poster_variants(
         food_list = _split_list(food_items)
         service_list = _split_list(service_highlights)
 
-        base_seed = variation_seed if variation_seed is not None else random.randint(1000, 999999)
+        base_seed = variation_seed if variation_seed is not None else (secrets.randbelow(899_999_999) + 100_000)
         variants: List[PosterVariantItem] = []
 
         for idx, st in enumerate(styles_to_run):
-            variant_seed = base_seed + idx * 7919
+            variant_seed = base_seed + idx * 104729
             spec = PosterSpec(
                 profile_type=profile_type,
                 plan_tier=plan_tier,
